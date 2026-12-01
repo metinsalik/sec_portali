@@ -23,7 +23,7 @@ echo.
 echo [3/4] Commit olusturuluyor...
 git --no-pager diff --cached --quiet
 if errorlevel 1 (
-    git commit -m "feat: Outlook EML taslagi, CID gorselli HTML sablonlar, giris sonrasi yonlendirme ve ISG Defteri UI/UX yenilemesi"
+    git commit -m "feat: renovation-report onceki bulgu akisi, cizim/metin/tasima destekli foto yukleme ve onceki guncellemeler"
     if errorlevel 1 (
         echo HATA: Commit olusturulamadi.
         pause

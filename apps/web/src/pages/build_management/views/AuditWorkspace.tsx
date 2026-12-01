@@ -133,7 +133,8 @@ export default function AuditWorkspace({
 
   const [findings, setFindings] = useState<Finding[]>([]);
 
-  // Load existing draft if activeAuditId is provided
+  // Load existing draft only when activeAuditId changes (do NOT reset activeTab when saving an action in CARRYOVER!)
+  const loadedAuditIdRef = useRef<string | null>(null);
   useEffect(() => {
     if (activeAuditId) {
       const existing = audits.find(a => a.id === activeAuditId);
@@ -141,9 +142,13 @@ export default function AuditWorkspace({
         setAuditMeta(existing.meta as any);
         setFindings(existing.findings);
         setSelectedFacility(existing.meta.locationId?.toString() || null);
-        setActiveTab('FINDINGS');
+        if (loadedAuditIdRef.current !== activeAuditId) {
+          loadedAuditIdRef.current = activeAuditId;
+          setActiveTab('FINDINGS');
+        }
       }
     } else {
+      loadedAuditIdRef.current = null;
       // Clear if creating a new one
       setAuditMeta({
         locationId: '',
@@ -304,13 +309,16 @@ export default function AuditWorkspace({
 
   const isCarryoverItem = (f: Finding) =>
     Boolean(f.isCarryover || (f.history && f.history.includes('Devreden Bulgu')));
-  const carryoverFindings = findings.filter(isCarryoverItem);
+  const allCarryoverFindings = findings.filter(isCarryoverItem);
+  const carryoverFindings = allCarryoverFindings.filter((f) => !f.reviewedInCurrentAudit);
+  const reviewedCarryoverFindings = allCarryoverFindings.filter((f) => Boolean(f.reviewedInCurrentAudit));
   const newSessionFindings = findings.filter((f) => !isCarryoverItem(f));
+  const findingsForMainTab = findings.filter((f) => !isCarryoverItem(f) || Boolean(f.reviewedInCurrentAudit));
 
   const tabs = [
     { id: 'INFO', title: 'Hazırlık', sub: 'Tesis, tarih ve ekip' },
-    { id: 'CARRYOVER', title: 'Önceki Denetim', sub: `${carryoverFindings.length} devreden` },
-    { id: 'FINDINGS', title: 'Yeni Bulgular', sub: `${newSessionFindings.length} yeni • ${findings.length} toplam` },
+    { id: 'CARRYOVER', title: 'Önceki Denetim', sub: `${carryoverFindings.length} bekleyen` },
+    { id: 'FINDINGS', title: 'Bulgular', sub: `${findingsForMainTab.length} bulgu` },
     { id: 'ANALYSIS', title: 'Analiz ve Özet', sub: 'Dağılımlar ve anlatı' },
     { id: 'REPORT', title: 'Rapor & PDF', sub: 'Önizleme ve yayınla' }
   ] as const;
@@ -360,6 +368,7 @@ export default function AuditWorkspace({
           originReportNo: f.originReportNo || latestPublished.meta?.reportNo || '',
           originReportDate: f.originReportDate || latestPublished.meta?.reportDate || '',
           isCarryover: true,
+          reviewedInCurrentAudit: false,
           status: carryStatus,
           progress: f.progress || 0,
           steps: (f.steps || []).map((s) => ({
@@ -593,14 +602,19 @@ export default function AuditWorkspace({
   ) => {
     setSavingActionModal(true);
     try {
+      let wasCarryoverMove = false;
       const updatedFindings = findings.map((f) => {
         if (f.id !== findingId) return f;
+        if (isCarryoverItem(f) && !f.reviewedInCurrentAudit) {
+          wasCarryoverMove = true;
+        }
         const nextSteps = [...(f.steps || []), step];
         const hasRealAction = nextSteps.some(
           (s) => s.stepType !== 'YERINDE_KONTROL_YOK'
         );
         return {
           ...f,
+          reviewedInCurrentAudit: isCarryoverItem(f) ? true : f.reviewedInCurrentAudit,
           status: nextFindingStatus,
           progress: nextProgress,
           isStarted: nextProgress > 0 || hasRealAction,
@@ -630,6 +644,7 @@ export default function AuditWorkspace({
           auditMeta.locationId
         );
         if (!activeAuditId && savedAudit.id) {
+          loadedAuditIdRef.current = savedAudit.id;
           setActiveAuditId(savedAudit.id);
         }
         const rest = audits.filter((a) => a.id !== activeAuditId && a.id !== savedAudit.id);
@@ -638,7 +653,9 @@ export default function AuditWorkspace({
 
       setActionModalState(null);
       toast.success(
-        nextFindingStatus === 'Tamamlanan'
+        wasCarryoverMove
+          ? 'İşlem kaydedildi ve bulgu "Bulgular" sekmesine taşındı.'
+          : nextFindingStatus === 'Tamamlanan'
           ? 'Bulgu sahada doğrulandı ve kapatıldı.'
           : 'Süreç adımı ve aksiyon kaydedildi.'
       );
@@ -786,7 +803,7 @@ export default function AuditWorkspace({
               t.id === 'CARRYOVER'
                 ? carryoverFindings.length
                 : t.id === 'FINDINGS'
-                  ? findings.length
+                  ? findingsForMainTab.length
                   : null;
             return (
               <button
@@ -1062,10 +1079,27 @@ export default function AuditWorkspace({
                     ← Hazırlık
                   </Button>
                   <Button type="button" size="sm" onClick={() => setActiveTab('FINDINGS')} className="h-7 text-xs gap-1">
-                    Yeni Bulgular <ChevronRight className="w-3.5 h-3.5" />
+                    Bulgular ({findingsForMainTab.length}) <ChevronRight className="w-3.5 h-3.5" />
                   </Button>
                 </div>
               </div>
+
+              {reviewedCarryoverFindings.length > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 text-xs">
+                  <span className="text-emerald-800 dark:text-emerald-300 font-medium">
+                    Bu denetimde işlem yaptığınız <strong>{reviewedCarryoverFindings.length}</strong> önceki bulgu otomatik olarak <strong>Bulgular</strong> sekmesine taşındı.
+                  </span>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setActiveTab('FINDINGS')}
+                    className="h-7 text-xs border-emerald-500/40"
+                  >
+                    Bulgulara Git
+                  </Button>
+                </div>
+              )}
 
               {carryoverFindings.length === 0 ? (
                 <Card className="border-dashed">
@@ -1075,10 +1109,14 @@ export default function AuditWorkspace({
                     </div>
                     <div className="space-y-1">
                       <h4 className="text-base font-semibold text-foreground">
-                        Önceki Denetimden Devreden Açık Bulgu Bulunmuyor
+                        {reviewedCarryoverFindings.length > 0
+                          ? 'Tüm Önceki Bulgular Kontrol Edildi'
+                          : 'Önceki Denetimden Devreden Açık Bulgu Bulunmuyor'}
                       </h4>
                       <p className="text-sm text-muted-foreground max-w-md mx-auto">
-                        Bu tesis için önceki bir denetim kaydı yok veya tüm eski bulgular kapatılmış. Doğrudan yeni saha bulgularına geçebilirsiniz.
+                        {reviewedCarryoverFindings.length > 0
+                          ? `Bu denetimde devreden ${reviewedCarryoverFindings.length} bulgunun tamamı işlendi ve Bulgular sekmesine aktarıldı.`
+                          : 'Bu tesis için önceki bir denetim kaydı yok veya tüm eski bulgular kapatılmış. Doğrudan saha bulgularına geçebilirsiniz.'}
                       </p>
                     </div>
                     <Button
@@ -1087,7 +1125,7 @@ export default function AuditWorkspace({
                       onClick={() => setActiveTab('FINDINGS')}
                       className="gap-1.5"
                     >
-                      Yeni Bulgulara Başla <ChevronRight className="w-4 h-4" />
+                      Bulgular Sekmesine Geç <ChevronRight className="w-4 h-4" />
                     </Button>
                   </CardContent>
                 </Card>
@@ -1096,7 +1134,7 @@ export default function AuditWorkspace({
                   {/* 4'lü Özet Şeridi */}
                   <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
                     <div className="p-3.5 rounded-lg border border-border bg-muted/30 flex items-center justify-between">
-                      <span className="text-xs font-medium text-muted-foreground">Devreden Toplam</span>
+                      <span className="text-xs font-medium text-muted-foreground">Kontrol Bekleyen</span>
                       <span className="text-lg font-bold tabular-nums text-foreground">{carryoverFindings.length}</span>
                     </div>
                     <div className="p-3.5 rounded-lg border border-red-500/30 bg-red-500/5 flex items-center justify-between">
@@ -1112,9 +1150,9 @@ export default function AuditWorkspace({
                       </span>
                     </div>
                     <div className="p-3.5 rounded-lg border border-emerald-500/30 bg-emerald-500/5 flex items-center justify-between">
-                      <span className="text-xs font-medium text-emerald-700 dark:text-emerald-400">Sahada Doğrulandı / Kapatıldı</span>
+                      <span className="text-xs font-medium text-emerald-700 dark:text-emerald-400">Bulgulara Taşınan</span>
                       <span className="text-lg font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
-                        {carryoverFindings.filter((f) => f.status === 'Tamamlanan').length}
+                        {reviewedCarryoverFindings.length}
                       </span>
                     </div>
                   </div>
@@ -1362,7 +1400,7 @@ export default function AuditWorkspace({
           {/* FINDINGS TAB */}
           {activeTab === 'FINDINGS' && (
             <div className="space-y-4">
-              {findings.length === 0 && !activeFindingForm ? (
+              {findingsForMainTab.length === 0 && !activeFindingForm ? (
                 <div className="text-center py-12 text-muted-foreground border border-dashed border-border rounded-lg space-y-3">
                   <div>
                     <p className="font-semibold text-sm text-foreground">Henüz bulgu eklenmemiş</p>
@@ -1399,7 +1437,7 @@ export default function AuditWorkspace({
                 <>
                   {!activeFindingForm ? (
                     <AuditFindingsList
-                      findings={findings}
+                      findings={findingsForMainTab}
                       isPublished={isPublished}
                       onView={(f) => navigateToViewFinding(f)}
                       onEdit={(f) => navigateToEditFinding(f)}

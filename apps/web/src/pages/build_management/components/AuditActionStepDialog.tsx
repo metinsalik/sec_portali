@@ -40,6 +40,7 @@ import {
   type IRSCDepartment,
 } from '../types';
 import { uploadAuditFiles } from '../services/auditApi';
+import { PhotoAnnotationDialog } from './PhotoAnnotationDialog';
 
 interface ActionTemplateField {
   key: string;
@@ -319,6 +320,7 @@ export function AuditActionStepDialog({
   const [customProgress, setCustomProgress] = useState<number | null>(null);
   const [files, setFiles] = useState<{ name: string; url: string; type: string }[]>([]);
   const [uploadingFiles, setUploadingFiles] = useState(false);
+  const [pendingAnnotateFiles, setPendingAnnotateFiles] = useState<File[]>([]);
 
   // İyileştirme Modülü ile birebir aynı şablonları çek (+ Saha Kontrol şablonunu en başa ekle)
   useEffect(() => {
@@ -975,21 +977,28 @@ export function AuditActionStepDialog({
                     className="hidden"
                     disabled={uploadingFiles}
                     onChange={async (e) => {
-                      if (!e.target.files?.length) return;
-                      setUploadingFiles(true);
-                      try {
-                        const uploaded = await uploadAuditFiles(
-                          Array.from(e.target.files),
-                          facilityId,
-                          facilityName
-                        );
-                        setFiles((prev) => [...prev, ...uploaded]);
-                        toast.success(`${uploaded.length} dosya eklendi.`);
-                      } catch {
-                        toast.error('Dosya yüklenemedi.');
-                      } finally {
-                        setUploadingFiles(false);
-                        e.target.value = '';
+                      const picked = Array.from(e.target.files || []);
+                      e.target.value = '';
+                      if (picked.length === 0) return;
+
+                      const imageFiles = picked.filter((f) => f.type.startsWith('image/'));
+                      const nonImageFiles = picked.filter((f) => !f.type.startsWith('image/'));
+
+                      if (nonImageFiles.length > 0) {
+                        setUploadingFiles(true);
+                        try {
+                          const uploaded = await uploadAuditFiles(nonImageFiles, facilityId, facilityName);
+                          setFiles((prev) => [...prev, ...uploaded]);
+                          toast.success(`${uploaded.length} belge eklendi.`);
+                        } catch {
+                          toast.error('Belge yüklenemedi.');
+                        } finally {
+                          setUploadingFiles(false);
+                        }
+                      }
+
+                      if (imageFiles.length > 0) {
+                        setPendingAnnotateFiles(imageFiles);
                       }
                     }}
                   />
@@ -1064,6 +1073,26 @@ export function AuditActionStepDialog({
           </DialogFooter>
         </form>
       </DialogContent>
+
+      <PhotoAnnotationDialog
+        open={pendingAnnotateFiles.length > 0}
+        files={pendingAnnotateFiles}
+        uploading={uploadingFiles}
+        onClose={() => setPendingAnnotateFiles([])}
+        onUploadFiles={async (finalFiles) => {
+          setUploadingFiles(true);
+          try {
+            const uploaded = await uploadAuditFiles(finalFiles, facilityId, facilityName);
+            setFiles((prev) => [...prev, ...uploaded]);
+            setPendingAnnotateFiles([]);
+            toast.success(`${uploaded.length} fotoğraf eklendi.`);
+          } catch {
+            toast.error('Fotoğraf yüklenemedi.');
+          } finally {
+            setUploadingFiles(false);
+          }
+        }}
+      />
     </Dialog>
   );
 }

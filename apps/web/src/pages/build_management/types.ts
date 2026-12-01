@@ -135,6 +135,7 @@ export interface Finding {
   steps: ActionStep[]; // Çoklu departman iş akışı
   departments?: string[]; // Sadece atanan departmanlar
   history: string;
+  reviewedInCurrentAudit?: boolean; // Önceki denetimden gelip bu denetimde işlem gördüğünde Bulgular sekmesine taşınır
 }
 
 export interface AuditMeta {

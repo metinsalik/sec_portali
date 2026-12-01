@@ -13,6 +13,7 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { toast } from 'sonner';
 import { uploadAuditFiles } from '../services/auditApi';
+import { PhotoAnnotationDialog } from './PhotoAnnotationDialog';
 import {
   ImprovementMediaLightbox,
   formatBytes,
@@ -41,10 +42,25 @@ export const AuditMediaUploader: React.FC<AuditMediaUploaderProps> = ({
   const [uploadingPhotos, setUploadingPhotos] = useState(false);
   const [uploadingDocs, setUploadingDocs] = useState(false);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+  const [pendingAnnotateFiles, setPendingAnnotateFiles] = useState<File[]>([]);
 
   const photos = files.filter((f) => f.type?.startsWith('image/'));
   const docs = files.filter((f) => !f.type?.startsWith('image/'));
   const remainingPhotoSlots = Math.max(0, MAX_PHOTOS - photos.length);
+
+  const performPhotoUpload = async (toUpload: File[]) => {
+    setUploadingPhotos(true);
+    try {
+      const uploaded = await uploadAuditFiles(toUpload, facilityId, facilityName);
+      onChange([...files, ...uploaded]);
+      setPendingAnnotateFiles([]);
+      toast.success(`${uploaded.length} fotoğraf WebP olarak sıkıştırılıp yüklendi.`);
+    } catch {
+      toast.error('Fotoğraf yüklenirken hata oluştu.');
+    } finally {
+      setUploadingPhotos(false);
+    }
+  };
 
   const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const selected = Array.from(e.target.files || []);
@@ -58,19 +74,10 @@ export const AuditMediaUploader: React.FC<AuditMediaUploaderProps> = ({
 
     const toUpload = selected.slice(0, remainingPhotoSlots);
     if (selected.length > remainingPhotoSlots) {
-      toast.warning(`Fotoğraf limiti ${MAX_PHOTOS} olduğu için ilk ${remainingPhotoSlots} fotoğraf yükleniyor.`);
+      toast.warning(`Fotoğraf limiti ${MAX_PHOTOS} olduğu için ilk ${remainingPhotoSlots} fotoğraf seçildi.`);
     }
 
-    setUploadingPhotos(true);
-    try {
-      const uploaded = await uploadAuditFiles(toUpload, facilityId, facilityName);
-      onChange([...files, ...uploaded]);
-      toast.success(`${uploaded.length} fotoğraf WebP olarak sıkıştırılıp yüklendi.`);
-    } catch {
-      toast.error('Fotoğraf yüklenirken hata oluştu.');
-    } finally {
-      setUploadingPhotos(false);
-    }
+    setPendingAnnotateFiles(toUpload);
   };
 
   const handleDocUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -277,6 +284,14 @@ export const AuditMediaUploader: React.FC<AuditMediaUploaderProps> = ({
       </div>
 
       {/* Yüksek Kaliteli Lightbox Önizleme */}
+      <PhotoAnnotationDialog
+        open={pendingAnnotateFiles.length > 0}
+        files={pendingAnnotateFiles}
+        uploading={uploadingPhotos}
+        onClose={() => setPendingAnnotateFiles([])}
+        onUploadFiles={performPhotoUpload}
+      />
+
       {lightboxIndex !== null && photos.length > 0 && (
         <ImprovementMediaLightbox
           photos={photos.map((p) => ({
