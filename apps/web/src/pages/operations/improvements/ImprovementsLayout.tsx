@@ -716,32 +716,36 @@ export const ImprovementsLayout: React.FC = () => {
             </div>
           )}
 
-          {/* SİSTEM & AYARLAR GRUBU */}
-          <div className={cn(
-            "text-[10px] font-semibold text-muted-foreground uppercase tracking-wider px-2 pt-4 pb-1",
-            isCollapsed && "text-center px-0"
-          )}>
-            {isCollapsed ? "—" : "YÖNETİM"}
-          </div>
+          {/* SİSTEM & AYARLAR GRUBU (Yalnızca Yöneticiler) */}
+          {hasAdminAccess && (
+            <>
+              <div className={cn(
+                "text-[10px] font-semibold text-muted-foreground uppercase tracking-wider px-2 pt-4 pb-1",
+                isCollapsed && "text-center px-0"
+              )}>
+                {isCollapsed ? "—" : "YÖNETİM"}
+              </div>
 
-          {/* 5. Ayarlar (Settings) */}
-          <button
-            onClick={() => {
-              navigate('/operations-management/improvements/settings');
-              setIsSidebarOpen(false);
-            }}
-            title={isCollapsed ? "Modül Ayarları" : undefined}
-            className={cn(
-              "w-full flex items-center rounded-lg text-sm font-medium transition-colors",
-              isCollapsed ? "justify-center h-10 px-0" : "gap-3 px-3 py-2",
-              currentPath === '/operations-management/improvements/settings'
-                ? "bg-slate-900 text-white shadow-sm dark:bg-slate-50 dark:text-slate-900"
-                : "text-muted-foreground hover:bg-muted hover:text-foreground"
-            )}
-          >
-            <Settings className="w-4 h-4 shrink-0 text-slate-500" />
-            {!isCollapsed && <span className="text-left">Modül Ayarları</span>}
-          </button>
+              {/* 5. Ayarlar (Settings) */}
+              <button
+                onClick={() => {
+                  navigate('/operations-management/improvements/settings');
+                  setIsSidebarOpen(false);
+                }}
+                title={isCollapsed ? "Modül Ayarları" : undefined}
+                className={cn(
+                  "w-full flex items-center rounded-lg text-sm font-medium transition-colors",
+                  isCollapsed ? "justify-center h-10 px-0" : "gap-3 px-3 py-2",
+                  currentPath === '/operations-management/improvements/settings'
+                    ? "bg-slate-900 text-white shadow-sm dark:bg-slate-50 dark:text-slate-900"
+                    : "text-muted-foreground hover:bg-muted hover:text-foreground"
+                )}
+              >
+                <Settings className="w-4 h-4 shrink-0 text-slate-500" />
+                {!isCollapsed && <span className="text-left">Modül Ayarları</span>}
+              </button>
+            </>
+          )}
 
         </div>
 
@@ -859,15 +863,17 @@ export const ImprovementsLayout: React.FC = () => {
               </select>
             </div>
 
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setShowImportModal(true)}
-              className="h-9 text-xs font-medium"
-            >
-              <Upload className="w-3.5 h-3.5 mr-1.5 text-primary" />
-              <span className="hidden sm:inline">Excel Yükle</span>
-            </Button>
+            {hasAdminAccess && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setShowImportModal(true)}
+                className="h-9 text-xs font-medium"
+              >
+                <Upload className="w-3.5 h-3.5 mr-1.5 text-primary" />
+                <span className="hidden sm:inline">Excel Yükle</span>
+              </Button>
+            )}
 
             <ThemeToggle />
 
@@ -882,8 +888,8 @@ export const ImprovementsLayout: React.FC = () => {
 
       </div>
 
-      {/* Excel İçe Aktarma Modalı */}
-      {showImportModal && (
+      {/* Excel İçe Aktarma Modalı (Yalnızca Yöneticiler) */}
+      {hasAdminAccess && showImportModal && (
         <ImprovementExcelImportModal
           facilities={facilities}
           activeFacilityId={selectedFacilityId}

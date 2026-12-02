@@ -300,7 +300,7 @@ function App() {
                     <Route path="fire-safety" element={<Navigate to="/operations-management/improvements/fire-safety/dashboard" replace />} />
                     <Route path="fire-safety/:subCategory" element={<FireSafetyTrackingPage />} />
                     <Route path="records/:id" element={<ImprovementDetailPage />} />
-                    <Route path="settings" element={<ImprovementsSettingsPage />} />
+                    <Route path="settings" element={<ProtectedRoute requireAdmin><ImprovementsSettingsPage /></ProtectedRoute>} />
                   </Route>
 
                   <Route

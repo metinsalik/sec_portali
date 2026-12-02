@@ -2327,9 +2327,12 @@ router.delete('/records/:recordId/history/:historyId', async (req: AuthRequest, 
   }
 });
 
-// 9. EXCEL İÇE AKTARMA (Sheet Seçimli Toplu Aktarım - `risks` modülü tarzında)
+// 9. EXCEL İÇE AKTARMA (Sheet Seçimli Toplu Aktarım - Yalnızca Yöneticiler)
 router.post('/import-sheet', async (req: AuthRequest, res: Response) => {
   try {
+    if (!isImprovementAdmin(req)) {
+      return res.status(403).json({ success: false, message: 'Excel içe aktarma yetkisi yalnızca yöneticilere aittir.' });
+    }
     const user = getUser(req);
     const {
       facilityId,
