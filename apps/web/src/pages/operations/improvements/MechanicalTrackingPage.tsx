@@ -3,14 +3,17 @@ import { useParams, useOutletContext } from 'react-router-dom';
 import { Wrench } from 'lucide-react';
 import { type ImprovementRecord, type FacilityOption, MECHANICAL_SHEETS } from './types';
 import { ImprovementTable } from './ImprovementTable';
+import { PeriodicControlPanel } from './PeriodicControlPanel';
+import { CreateRecordDialog } from './ImprovementRecordDialogs';
 
 const API = import.meta.env.VITE_API_URL || '';
 
 export const MechanicalTrackingPage: React.FC = () => {
   const { subCategory } = useParams<{ subCategory: string }>();
-  
-  const { selectedFacilityId, facilities } = useOutletContext<{
+
+  const { selectedFacilityId, setSelectedFacilityId, facilities } = useOutletContext<{
     selectedFacilityId: string;
+    setSelectedFacilityId?: (id: string) => void;
     facilities: FacilityOption[];
   }>();
 
@@ -19,6 +22,19 @@ export const MechanicalTrackingPage: React.FC = () => {
 
   const [records, setRecords] = useState<ImprovementRecord[]>([]);
   const [loading, setLoading] = useState(true);
+
+  const [showAddFindingModal, setShowAddFindingModal] = useState(false);
+  const [findingFacilityId, setFindingFacilityId] = useState<string | undefined>();
+  const [findingReportId, setFindingReportId] = useState<string | undefined>();
+  const [findingEquipmentName, setFindingEquipmentName] = useState<string | undefined>();
+  const [pkRefreshTrigger, setPkRefreshTrigger] = useState(0);
+
+  const handleOpenAddFinding = (facId?: string, repId?: string, eqName?: string) => {
+    setFindingFacilityId(facId);
+    setFindingReportId(repId);
+    setFindingEquipmentName(eqName);
+    setShowAddFindingModal(true);
+  };
 
   const fetchRecords = async () => {
     try {
@@ -39,13 +55,18 @@ export const MechanicalTrackingPage: React.FC = () => {
     }
   };
 
+  const handleRefreshAll = () => {
+    fetchRecords();
+    setPkRefreshTrigger(prev => prev + 1);
+  };
+
   useEffect(() => {
     fetchRecords();
   }, [activeSheet.key, selectedFacilityId]);
 
   return (
     <div className="space-y-4 max-w-7xl mx-auto">
-      
+
       {/* Üst Sekme Başlığı */}
       <div className="flex items-center gap-3">
         <div className="w-10 h-10 rounded-xl bg-cyan-100 dark:bg-cyan-950/60 text-cyan-600 dark:text-cyan-400 flex items-center justify-center font-bold shrink-0">
@@ -56,10 +77,21 @@ export const MechanicalTrackingPage: React.FC = () => {
             {activeSheet.name}
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Mekanik tesisat, iklimlendirme ve periyodik kontrol tespitleri ve aksiyon takibi.
+            Mekanik tesisat, iklimlendirme, diğer özel ekipmanlar ve yıllık periyodik kontrol takibi.
           </p>
         </div>
       </div>
+
+      {/* Tüm Mekanik Emniyet Sekmeleri İçin Periyodik Kontrol Takip Paneli (1 Yıl Süreli) */}
+      <PeriodicControlPanel
+        sheetType={activeSheet.key}
+        sheetTitle={activeSheet.name}
+        facilities={facilities}
+        selectedFacilityId={selectedFacilityId}
+        onFacilityChange={setSelectedFacilityId}
+        onOpenAddFinding={handleOpenAddFinding}
+        refreshTrigger={pkRefreshTrigger}
+      />
 
       {/* Tablo Bileşeni */}
       <ImprovementTable
@@ -67,10 +99,27 @@ export const MechanicalTrackingPage: React.FC = () => {
         loading={loading}
         sheetTitle={activeSheet.name}
         sheetType={activeSheet.key}
-        onRefresh={fetchRecords}
+        onRefresh={handleRefreshAll}
         facilities={facilities}
         selectedFacilityId={selectedFacilityId}
       />
+
+      {showAddFindingModal && (
+        <CreateRecordDialog
+          sheetType={activeSheet.key}
+          defaultFacilityId={findingFacilityId || selectedFacilityId}
+          initialPeriodicReportId={findingReportId}
+          initialEquipmentName={findingEquipmentName}
+          facilities={facilities}
+          onClose={() => {
+            setShowAddFindingModal(false);
+            setFindingFacilityId(undefined);
+            setFindingReportId(undefined);
+            setFindingEquipmentName(undefined);
+          }}
+          onSuccess={handleRefreshAll}
+        />
+      )}
 
     </div>
   );

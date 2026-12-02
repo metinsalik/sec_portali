@@ -471,6 +471,7 @@ export const MECHANICAL_SHEETS: SheetDefinition[] = [
   { key: 'KAZANLAR', name: 'Kazanlar', path: 'kazanlar', moduleGroup: 'MEKANIK' },
   { key: 'CHILLERLER', name: 'Chillerler', path: 'chillerler', moduleGroup: 'MEKANIK' },
   { key: 'KLIMA_SANTRALLERI', name: 'Klima Santralleri', path: 'klima-santralleri', moduleGroup: 'MEKANIK' },
+  { key: 'DIGER_MEKANIK_EKIPMANLAR', name: 'Diğer Ekipmanlar (PK)', path: 'diger-ekipmanlar', moduleGroup: 'MEKANIK' },
 ];
 
 // 4. YANGIN SİSTEMLERİ EMNİYET RAPORU GRUBU
@@ -515,6 +516,7 @@ export const SHEET_MAP: Record<string, { sheetType: string; moduleGroup: string;
   'Kazanlar': { sheetType: 'KAZANLAR', moduleGroup: 'MEKANIK', label: 'Kazanlar' },
   'Chillerler': { sheetType: 'CHILLERLER', moduleGroup: 'MEKANIK', label: 'Chillerler' },
   'Klima Santralleri': { sheetType: 'KLIMA_SANTRALLERI', moduleGroup: 'MEKANIK', label: 'Klima Santralleri' },
+  'Diğer Ekipmanlar': { sheetType: 'DIGER_MEKANIK_EKIPMANLAR', moduleGroup: 'MEKANIK', label: 'Diğer Ekipmanlar (PK)' },
 
   // Yangın Sistemleri Emniyet Raporu
   'Sulu Söndürme PK & Bakım': { sheetType: 'SULU_SONDURME_PK_BAKIM', moduleGroup: 'YANGIN', label: 'Sulu Söndürme PK & Bakım' },
@@ -534,7 +536,7 @@ export function getModuleGroup(sheetType: string): string {
   if (['DENETIMLER', 'HASTANE_IC_DENETIMLERI', 'MERKEZI_DENETIMLER', 'SAGLIK_DENETIMLERI', 'ITFAIYE_YANGIN_DENETIMLERI'].includes(sheetType)) {
     return 'DENETIMLER';
   }
-  if (['KAZANLAR', 'CHILLERLER', 'KLIMA_SANTRALLERI'].includes(sheetType)) {
+  if (['KAZANLAR', 'CHILLERLER', 'KLIMA_SANTRALLERI', 'DIGER_MEKANIK_EKIPMANLAR'].includes(sheetType)) {
     return 'MEKANIK';
   }
   if (['SULU_SONDURME_PK_BAKIM', 'GAZLI_SONDURME_PK_BAKIM', 'BASINCLANDIRMA_PK_BAKIM', 'YANGIN_ALGILAMA_PK_BAKIM'].includes(sheetType)) {
@@ -560,6 +562,7 @@ export function getSheetLabel(sType?: string): string {
     case 'KAZANLAR': return 'Kazanlar';
     case 'CHILLERLER': return 'Chillerler';
     case 'KLIMA_SANTRALLERI': return 'Klima Santralleri';
+    case 'DIGER_MEKANIK_EKIPMANLAR': return 'Diğer Ekipmanlar (PK)';
     case 'SULU_SONDURME_PK_BAKIM': return 'Sulu Söndürme PK & Bakım';
     case 'GAZLI_SONDURME_PK_BAKIM': return 'Gazlı Söndürme PK & Bakım';
     case 'BASINCLANDIRMA_PK_BAKIM': return 'Basınçlandırma Sistemleri PK & Bakım';
@@ -597,6 +600,26 @@ export function formatAttachmentName(name?: string): string {
     // fallback to original name
   }
   return name;
+}
+
+export function extractPeriodicEquipment(notes?: string | null): {
+  equipmentName: string;
+  cleanNotes: string;
+} {
+  const raw = String(notes || '').trim();
+  const match = raw.match(/^\[Ekipman:\s*([^\]]+)\]\s*(.*)$/s);
+  if (!match) return { equipmentName: '', cleanNotes: raw };
+  return {
+    equipmentName: match[1].trim(),
+    cleanNotes: (match[2] || '').trim(),
+  };
+}
+
+export function composePeriodicNotes(equipmentName?: string, cleanNotes?: string): string {
+  const eq = String(equipmentName || '').trim();
+  const note = String(cleanNotes || '').trim();
+  if (!eq) return note;
+  return note ? `[Ekipman: ${eq}] ${note}` : `[Ekipman: ${eq}]`;
 }
 
 

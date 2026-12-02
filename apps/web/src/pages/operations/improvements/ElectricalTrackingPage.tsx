@@ -27,11 +27,13 @@ export const ElectricalTrackingPage: React.FC = () => {
   const [showAddFindingModal, setShowAddFindingModal] = useState(false);
   const [findingFacilityId, setFindingFacilityId] = useState<string | undefined>();
   const [findingReportId, setFindingReportId] = useState<string | undefined>();
+  const [findingEquipmentName, setFindingEquipmentName] = useState<string | undefined>();
   const [pkRefreshTrigger, setPkRefreshTrigger] = useState(0);
 
-  const handleOpenAddFinding = (facId?: string, repId?: string) => {
+  const handleOpenAddFinding = (facId?: string, repId?: string, eqName?: string) => {
     setFindingFacilityId(facId);
     setFindingReportId(repId);
+    setFindingEquipmentName(eqName);
     setShowAddFindingModal(true);
   };
 
@@ -81,18 +83,16 @@ export const ElectricalTrackingPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Topraklama PK için Periyodik Kontrol Takip Paneli (Görsel 3 Tasarımı) */}
-      {activeSheet.key === 'TOPRAKLAMA_PK' && (
-        <PeriodicControlPanel
-          sheetType={activeSheet.key}
-          sheetTitle={activeSheet.name}
-          facilities={facilities}
-          selectedFacilityId={selectedFacilityId}
-          onFacilityChange={setSelectedFacilityId}
-          onOpenAddFinding={handleOpenAddFinding}
-          refreshTrigger={pkRefreshTrigger}
-        />
-      )}
+      {/* Tüm Elektrik Emniyeti Sekmeleri İçin Periyodik Kontrol Takip Paneli (1 Yıl Süreli) */}
+      <PeriodicControlPanel
+        sheetType={activeSheet.key}
+        sheetTitle={activeSheet.name}
+        facilities={facilities}
+        selectedFacilityId={selectedFacilityId}
+        onFacilityChange={setSelectedFacilityId}
+        onOpenAddFinding={handleOpenAddFinding}
+        refreshTrigger={pkRefreshTrigger}
+      />
 
       {/* Tablo Bileşeni */}
       <ImprovementTable
@@ -111,11 +111,13 @@ export const ElectricalTrackingPage: React.FC = () => {
           sheetType={activeSheet.key}
           defaultFacilityId={findingFacilityId || selectedFacilityId}
           initialPeriodicReportId={findingReportId}
+          initialEquipmentName={findingEquipmentName}
           facilities={facilities}
           onClose={() => {
             setShowAddFindingModal(false);
             setFindingFacilityId(undefined);
             setFindingReportId(undefined);
+            setFindingEquipmentName(undefined);
           }}
           onSuccess={handleRefreshAll}
         />

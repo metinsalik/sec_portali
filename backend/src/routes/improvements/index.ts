@@ -69,6 +69,7 @@ export const SHEET_MAP: Record<string, { sheetType: string; moduleGroup: string;
   'Kazanlar': { sheetType: 'KAZANLAR', moduleGroup: 'MEKANIK', label: 'Kazanlar' },
   'Chillerler': { sheetType: 'CHILLERLER', moduleGroup: 'MEKANIK', label: 'Chillerler' },
   'Klima Santralleri': { sheetType: 'KLIMA_SANTRALLERI', moduleGroup: 'MEKANIK', label: 'Klima Santralleri' },
+  'Diğer Ekipmanlar': { sheetType: 'DIGER_MEKANIK_EKIPMANLAR', moduleGroup: 'MEKANIK', label: 'Diğer Ekipmanlar (PK)' },
 
   // Yangın Sistemleri Emniyet Raporu
   'Sulu Söndürme PK & Bakım': { sheetType: 'SULU_SONDURME_PK_BAKIM', moduleGroup: 'YANGIN', label: 'Sulu Söndürme PK & Bakım' },
@@ -3117,8 +3118,8 @@ router.post('/periodic-reports', async (req: AuthRequest, res: Response) => {
     const sDate = startDate ? new Date(startDate) : (inspectionDate ? new Date(inspectionDate) : new Date());
     let nextDate: Date | null = nextInspectionDate ? new Date(nextInspectionDate) : null;
 
-    // Kural: Topraklama uygun ise 1 yıl süresi vardır (Başlangıç/Gerçekleşme tarihinden 1 yıl sonra)
-    if (!nextDate && result === 'Uygun') {
+    // Kural: Elektrik, Mekanik ve Yangın periyodik kontrolleri 1 yıl sürelidir
+    if (!nextDate) {
       nextDate = new Date(sDate);
       nextDate.setFullYear(nextDate.getFullYear() + 1);
     }

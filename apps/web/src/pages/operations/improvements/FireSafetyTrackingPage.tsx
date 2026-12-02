@@ -3,14 +3,17 @@ import { useParams, useOutletContext } from 'react-router-dom';
 import { Flame } from 'lucide-react';
 import { type ImprovementRecord, type FacilityOption, FIRE_SYSTEMS_SHEETS } from './types';
 import { ImprovementTable } from './ImprovementTable';
+import { PeriodicControlPanel } from './PeriodicControlPanel';
+import { CreateRecordDialog } from './ImprovementRecordDialogs';
 
 const API = import.meta.env.VITE_API_URL || '';
 
 export const FireSafetyTrackingPage: React.FC = () => {
   const { subCategory } = useParams<{ subCategory: string }>();
 
-  const { selectedFacilityId, facilities } = useOutletContext<{
+  const { selectedFacilityId, setSelectedFacilityId, facilities } = useOutletContext<{
     selectedFacilityId: string;
+    setSelectedFacilityId?: (id: string) => void;
     facilities: FacilityOption[];
   }>();
 
@@ -19,6 +22,19 @@ export const FireSafetyTrackingPage: React.FC = () => {
 
   const [records, setRecords] = useState<ImprovementRecord[]>([]);
   const [loading, setLoading] = useState(true);
+
+  const [showAddFindingModal, setShowAddFindingModal] = useState(false);
+  const [findingFacilityId, setFindingFacilityId] = useState<string | undefined>();
+  const [findingReportId, setFindingReportId] = useState<string | undefined>();
+  const [findingEquipmentName, setFindingEquipmentName] = useState<string | undefined>();
+  const [pkRefreshTrigger, setPkRefreshTrigger] = useState(0);
+
+  const handleOpenAddFinding = (facId?: string, repId?: string, eqName?: string) => {
+    setFindingFacilityId(facId);
+    setFindingReportId(repId);
+    setFindingEquipmentName(eqName);
+    setShowAddFindingModal(true);
+  };
 
   const fetchRecords = async () => {
     try {
@@ -39,6 +55,11 @@ export const FireSafetyTrackingPage: React.FC = () => {
     }
   };
 
+  const handleRefreshAll = () => {
+    fetchRecords();
+    setPkRefreshTrigger(prev => prev + 1);
+  };
+
   useEffect(() => {
     fetchRecords();
   }, [activeSheet.key, selectedFacilityId]);
@@ -56,10 +77,21 @@ export const FireSafetyTrackingPage: React.FC = () => {
             {activeSheet.name}
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Sulu/gazlı söndürme, basınçlandırma ve yangın algılama/uyarı sistemleri periyodik kontrol & bakım takibi.
+            Sulu/gazlı söndürme, basınçlandırma ve yangın algılama/uyarı sistemleri yıllık periyodik kontrol &amp; bakım takibi.
           </p>
         </div>
       </div>
+
+      {/* Tüm Yangın Sistemleri Sekmeleri İçin Periyodik Kontrol Takip Paneli (1 Yıl Süreli) */}
+      <PeriodicControlPanel
+        sheetType={activeSheet.key}
+        sheetTitle={activeSheet.name}
+        facilities={facilities}
+        selectedFacilityId={selectedFacilityId}
+        onFacilityChange={setSelectedFacilityId}
+        onOpenAddFinding={handleOpenAddFinding}
+        refreshTrigger={pkRefreshTrigger}
+      />
 
       {/* Tablo Bileşeni */}
       <ImprovementTable
@@ -67,10 +99,27 @@ export const FireSafetyTrackingPage: React.FC = () => {
         loading={loading}
         sheetTitle={activeSheet.name}
         sheetType={activeSheet.key}
-        onRefresh={fetchRecords}
+        onRefresh={handleRefreshAll}
         facilities={facilities}
         selectedFacilityId={selectedFacilityId}
       />
+
+      {showAddFindingModal && (
+        <CreateRecordDialog
+          sheetType={activeSheet.key}
+          defaultFacilityId={findingFacilityId || selectedFacilityId}
+          initialPeriodicReportId={findingReportId}
+          initialEquipmentName={findingEquipmentName}
+          facilities={facilities}
+          onClose={() => {
+            setShowAddFindingModal(false);
+            setFindingFacilityId(undefined);
+            setFindingReportId(undefined);
+            setFindingEquipmentName(undefined);
+          }}
+          onSuccess={handleRefreshAll}
+        />
+      )}
 
     </div>
   );

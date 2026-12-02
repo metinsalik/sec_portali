@@ -5,8 +5,21 @@ import {
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+  DialogFooter,
+} from '@/components/ui/dialog';
 import toast from 'react-hot-toast';
-import type { FacilityOption, PeriodicControlSummaryItem, ImprovementPeriodicReport } from './types';
+import {
+  type FacilityOption,
+  type PeriodicControlSummaryItem,
+  type ImprovementPeriodicReport,
+  extractPeriodicEquipment,
+} from './types';
 import { PeriodicReportModal } from './PeriodicReportModal';
 import { PeriodicReportHistoryModal } from './PeriodicReportHistoryModal';
 
@@ -18,7 +31,7 @@ interface PeriodicControlPanelProps {
   facilities: FacilityOption[];
   selectedFacilityId: string;
   onFacilityChange?: (facilityId: string) => void;
-  onOpenAddFinding: (facilityId?: string, reportId?: string) => void;
+  onOpenAddFinding: (facilityId?: string, reportId?: string, equipmentName?: string) => void;
   refreshTrigger?: number;
 }
 
@@ -40,6 +53,11 @@ export const PeriodicControlPanel: React.FC<PeriodicControlPanelProps> = ({
   const [showAddReportModal, setShowAddReportModal] = useState(false);
   const [reportToEdit, setReportToEdit] = useState<ImprovementPeriodicReport | null>(null);
   const [historyFacility, setHistoryFacility] = useState<{ id: string; name: string } | null>(null);
+  const [nonConformityPrompt, setNonConformityPrompt] = useState<{
+    facilityId: string;
+    reportId: string;
+    equipmentName?: string;
+  } | null>(null);
 
   const fetchSummary = async () => {
     try {
@@ -72,23 +90,36 @@ export const PeriodicControlPanel: React.FC<PeriodicControlPanelProps> = ({
     });
   }, [items, selectedFacilityId]);
 
-  // Akordeon başlığında doğrudan gösterilecek özet etiketleri (Badges)
+  // Akordeon başlığında doğrudan gösterilecek özet etiketleri (Badges) ve KPI metrikleri
   const stats = useMemo(() => {
     let uygun = 0;
     let uygunDegil = 0;
     let totalOpen = 0;
     let totalCritical = 0;
     let overdue = 0;
+    let expiringSoon = 0;
 
     visibleItems.forEach(item => {
       if (item.report?.result === 'Uygun') uygun++;
       if (item.report?.result === 'Uygun Değil') uygunDegil++;
       totalOpen += item.openCount;
       totalCritical += item.openCriticalCount;
-      if (item.isOverdue) overdue++;
+      if (item.isOverdue) {
+        overdue++;
+      } else if (item.daysRemaining !== null && item.daysRemaining >= 0 && item.daysRemaining <= 30) {
+        expiringSoon++;
+      }
     });
 
-    return { uygun, uygunDegil, totalOpen, totalCritical, overdue };
+    return {
+      totalTracked: visibleItems.filter(i => i.report !== null).length,
+      uygun,
+      uygunDegil,
+      totalOpen,
+      totalCritical,
+      overdue,
+      expiringSoon,
+    };
   }, [visibleItems]);
 
   return (
@@ -208,6 +239,89 @@ export const PeriodicControlPanel: React.FC<PeriodicControlPanelProps> = ({
       </div>
 
       {/* ─────────────────────────────────────────────────────────────────── */}
+      {/* KPI ÖZET ŞERİDİ (Bulguların Başında Her Zaman Görünür)              */}
+      {/* ─────────────────────────────────────────────────────────────────── */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 p-4 bg-background border-b border-border/60">
+        <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/5 p-3 flex items-center justify-between gap-3">
+          <div>
+            <div className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 uppercase tracking-wide">
+              Uygun Kontrol
+            </div>
+            <div className="text-2xl font-bold tabular-nums text-foreground mt-0.5">
+              {stats.uygun}
+            </div>
+            <div className="text-[11px] text-muted-foreground">
+              1 yıllık geçerlilik aktif
+            </div>
+          </div>
+          <div className="w-9 h-9 rounded-lg bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+            <CheckCircle2 className="w-5 h-5" />
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-red-500/25 bg-red-500/5 p-3 flex items-center justify-between gap-3">
+          <div>
+            <div className="text-[11px] font-semibold text-red-700 dark:text-red-400 uppercase tracking-wide">
+              Uygun Değil
+            </div>
+            <div className="text-2xl font-bold tabular-nums text-foreground mt-0.5">
+              {stats.uygunDegil}
+            </div>
+            <div className="text-[11px] text-muted-foreground">
+              Madde takibi gereken rapor
+            </div>
+          </div>
+          <div className="w-9 h-9 rounded-lg bg-red-500/15 text-red-600 dark:text-red-400 flex items-center justify-center shrink-0">
+            <AlertTriangle className="w-5 h-5" />
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-amber-500/25 bg-amber-500/5 p-3 flex items-center justify-between gap-3">
+          <div>
+            <div className="text-[11px] font-semibold text-amber-700 dark:text-amber-400 uppercase tracking-wide">
+              Süresi Geçen / Yaklaşan
+            </div>
+            <div className="text-2xl font-bold tabular-nums text-foreground mt-0.5 flex items-baseline gap-1.5">
+              <span>{stats.overdue}</span>
+              {stats.expiringSoon > 0 && (
+                <span className="text-xs font-semibold text-amber-600 dark:text-amber-400">
+                  (+{stats.expiringSoon} 30g)
+                </span>
+              )}
+            </div>
+            <div className="text-[11px] text-muted-foreground">
+              Yenileme bekleyen kontrol
+            </div>
+          </div>
+          <div className="w-9 h-9 rounded-lg bg-amber-500/15 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+            <Clock className="w-5 h-5" />
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-border bg-muted/30 p-3 flex items-center justify-between gap-3">
+          <div>
+            <div className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wide">
+              Açık Bulgu / Kritik
+            </div>
+            <div className="text-2xl font-bold tabular-nums text-foreground mt-0.5 flex items-baseline gap-2">
+              <span>{stats.totalOpen}</span>
+              {stats.totalCritical > 0 && (
+                <span className="text-xs font-bold text-red-600 dark:text-red-400">
+                  ({stats.totalCritical} kritik)
+                </span>
+              )}
+            </div>
+            <div className="text-[11px] text-muted-foreground">
+              Toplam {stats.totalTracked} kayıtlı rapor
+            </div>
+          </div>
+          <div className="w-9 h-9 rounded-lg bg-primary/10 text-primary flex items-center justify-center shrink-0">
+            <ShieldCheck className="w-5 h-5" />
+          </div>
+        </div>
+      </div>
+
+      {/* ─────────────────────────────────────────────────────────────────── */}
       {/* AKORDEON İÇERİĞİ: HASTANE BAZLI PK BİLGİLERİ LİSTESİ (Görsel 3 Tablosu) */}
       {/* ─────────────────────────────────────────────────────────────────── */}
       {isOpen && (
@@ -235,6 +349,8 @@ export const PeriodicControlPanel: React.FC<PeriodicControlPanelProps> = ({
                   const rep = item.report;
                   const isUygun = rep?.result === 'Uygun';
                   const isUygunDegil = rep?.result === 'Uygun Değil';
+                  const eqInfo = extractPeriodicEquipment(rep?.notes);
+                  const firstDoc = Array.isArray(rep?.documents) && rep.documents.length > 0 ? rep.documents[0] : null;
                   const sDateStr = rep?.inspectionDate 
                     ? new Date(rep.inspectionDate).toLocaleDateString('tr-TR')
                     : (rep?.startDate ? new Date(rep.startDate).toLocaleDateString('tr-TR') : null);
@@ -290,6 +406,22 @@ export const PeriodicControlPanel: React.FC<PeriodicControlPanelProps> = ({
                                 (#{rep.reportNo})
                               </span>
                             )}
+                            {eqInfo.equipmentName && (
+                              <Badge variant="secondary" className="text-[10px] font-medium">
+                                {eqInfo.equipmentName}
+                              </Badge>
+                            )}
+                            {firstDoc && (
+                              <a
+                                href={firstDoc.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline"
+                                title={firstDoc.name}
+                              >
+                                <FileText className="w-3 h-3" /> Rapor
+                              </a>
+                            )}
                           </div>
 
                           {/* Sonraki Kontrol Tarihi */}
@@ -318,6 +450,11 @@ export const PeriodicControlPanel: React.FC<PeriodicControlPanelProps> = ({
                               {item.openCriticalCount} kritik
                             </span>
                           )}
+                          {isUygunDegil && item.openCount === 0 && (
+                            <span className="text-[10px] font-semibold text-amber-600 dark:text-amber-400">
+                              Uygun olmayan madde girilmemiş
+                            </span>
+                          )}
                         </div>
                       </td>
 
@@ -339,11 +476,11 @@ export const PeriodicControlPanel: React.FC<PeriodicControlPanelProps> = ({
                           {/* + Bulgu Butonu */}
                           <Button
                             size="sm"
-                            onClick={() => onOpenAddFinding(item.facility.id, rep?.id)}
+                            onClick={() => onOpenAddFinding(item.facility.id, rep?.id, eqInfo.equipmentName || undefined)}
                             className="h-7 px-2.5 text-xs font-semibold bg-primary/10 text-primary hover:bg-primary hover:text-white border border-primary/20 transition-all"
                           >
                             <Plus className="w-3 h-3 mr-1" />
-                            Bulgu
+                            {isUygunDegil && item.openCount === 0 ? 'Madde Ekle' : 'Bulgu'}
                           </Button>
 
                         </div>
@@ -373,11 +510,54 @@ export const PeriodicControlPanel: React.FC<PeriodicControlPanelProps> = ({
           onSuccess={() => {
             fetchSummary();
           }}
-          onRequestAddFinding={(facId, repId) => {
-            onOpenAddFinding(facId, repId);
+          onRequestAddFinding={(facId, repId, eqName) => {
+            setNonConformityPrompt({ facilityId: facId, reportId: repId, equipmentName: eqName });
           }}
         />
       )}
+
+      {/* Uygun Değil Sonrası Uygun Olmayan Madde Girişi Uyarısı */}
+      <Dialog
+        open={Boolean(nonConformityPrompt)}
+        onOpenChange={(open) => {
+          if (!open) setNonConformityPrompt(null);
+        }}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-red-600 dark:text-red-400">
+              <AlertTriangle className="w-5 h-5" />
+              Uygun Olmayan Maddeleri Girin
+            </DialogTitle>
+            <DialogDescription>
+              {sheetTitle} periyodik kontrol sonucu <strong>&ldquo;Uygun Değil&rdquo;</strong> olarak kaydedildi.
+              Tespit edilen uygunsuz maddeleri şimdi bulgu olarak eklemek ister misiniz?
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="gap-2 sm:gap-2">
+            <Button type="button" variant="outline" size="sm" onClick={() => setNonConformityPrompt(null)}>
+              Daha Sonra
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => {
+                if (nonConformityPrompt) {
+                  onOpenAddFinding(
+                    nonConformityPrompt.facilityId,
+                    nonConformityPrompt.reportId,
+                    nonConformityPrompt.equipmentName
+                  );
+                  setNonConformityPrompt(null);
+                }
+              }}
+            >
+              <Plus className="w-3.5 h-3.5 mr-1" />
+              Uygun Olmayan Madde Ekle
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* Rapor Geçmişi Modalı */}
       {historyFacility && (

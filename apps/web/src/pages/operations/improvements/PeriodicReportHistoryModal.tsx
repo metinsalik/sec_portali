@@ -3,7 +3,7 @@ import { X, Calendar, FileText, CheckCircle2, AlertTriangle, Building2, Trash2, 
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import toast from 'react-hot-toast';
-import type { ImprovementPeriodicReport } from './types';
+import { type ImprovementPeriodicReport, extractPeriodicEquipment } from './types';
 
 const API = import.meta.env.VITE_API_URL || '';
 
@@ -112,6 +112,8 @@ export const PeriodicReportHistoryModal: React.FC<PeriodicReportHistoryModalProp
             <div className="space-y-3">
               {reports.map((rep) => {
                 const isUygun = rep.result === 'Uygun';
+                const eqInfo = extractPeriodicEquipment(rep.notes);
+                const docs = Array.isArray(rep.documents) ? rep.documents : [];
                 const sDateStr = rep.inspectionDate 
                   ? new Date(rep.inspectionDate).toLocaleDateString('tr-TR') 
                   : '-';
@@ -136,6 +138,11 @@ export const PeriodicReportHistoryModal: React.FC<PeriodicReportHistoryModalProp
                           {isUygun ? <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" /> : <AlertTriangle className="w-3.5 h-3.5 text-red-600" />}
                           {rep.result}
                         </Badge>
+                        {eqInfo.equipmentName && (
+                          <Badge variant="secondary" className="text-[11px] font-semibold">
+                            {eqInfo.equipmentName}
+                          </Badge>
+                        )}
                         <span className="tabular-nums font-bold text-xs text-foreground">
                           {rep.reportNo ? `Rapor No: ${rep.reportNo}` : 'Rapor Numarasız'}
                         </span>
@@ -169,10 +176,27 @@ export const PeriodicReportHistoryModal: React.FC<PeriodicReportHistoryModalProp
                         )}
                       </div>
 
-                      {rep.notes && (
+                      {eqInfo.cleanNotes && (
                         <p className="text-xs text-slate-600 dark:text-slate-300 bg-muted/40 p-2 rounded-lg italic">
-                          "{rep.notes}"
+                          &ldquo;{eqInfo.cleanNotes}&rdquo;
                         </p>
+                      )}
+
+                      {docs.length > 0 && (
+                        <div className="flex flex-wrap gap-2 pt-1">
+                          {docs.map((doc, dIdx) => (
+                            <a
+                              key={`${doc.url}-${dIdx}`}
+                              href={doc.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border bg-muted/40 hover:bg-muted text-xs text-primary font-medium"
+                            >
+                              <FileText className="w-3.5 h-3.5 shrink-0" />
+                              <span className="truncate max-w-[200px]">{doc.name}</span>
+                            </a>
+                          ))}
+                        </div>
                       )}
                     </div>
 

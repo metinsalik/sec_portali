@@ -1948,6 +1948,7 @@ interface CreateProps {
   onClose: () => void;
   onSuccess: () => void;
   initialPeriodicReportId?: string;
+  initialEquipmentName?: string;
 }
 
 export const CreateRecordDialog: React.FC<CreateProps> = ({
@@ -1957,6 +1958,7 @@ export const CreateRecordDialog: React.FC<CreateProps> = ({
   onClose,
   onSuccess,
   initialPeriodicReportId,
+  initialEquipmentName,
 }) => {
   const [availableCategories, setAvailableCategories] = useState<string[]>([]);
   const initialFacility = (defaultFacilityId && defaultFacilityId !== 'ALL')
@@ -1974,7 +1976,7 @@ export const CreateRecordDialog: React.FC<CreateProps> = ({
     location: '',
     equipment: '',
     equipmentNo: '',
-    equipmentName: '',
+    equipmentName: initialEquipmentName || '',
     finding: '',
     riskScore: 'Önemli',
     assignedTo: '',
@@ -2150,18 +2152,6 @@ export const CreateRecordDialog: React.FC<CreateProps> = ({
 
         <form onSubmit={handleSubmit} className="p-6 space-y-4 max-h-[75vh] overflow-y-auto text-sm">
 
-          {isAuditSynced && (
-            <div className="p-3 bg-blue-500/10 border border-blue-500/30 rounded-xl text-xs text-blue-900 dark:text-blue-200 flex items-start gap-2">
-              <Shield className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0 mt-0.5" />
-              <div>
-                <span className="font-bold block">Merkezi Denetim Kaydı (Kısmi Koruma Aktif)</span>
-                <span className="text-[11px] text-muted-foreground">
-                  Entegre Risk ve Güvenlik Denetimi modülünden aktarılan temel bulgu alanları (Tespit, Risk, Mahal, Kategori, Tarih, Fotoğraflar) salt okunurdur ve kayıt buradan silinemez. Keşif notları, teknik müdür açıklaması, bütçe, sorumlu, termin ve aksiyon alanlarını düzenleyebilirsiniz.
-                </span>
-              </div>
-            </div>
-          )}
-
           {/* Hastane Seçimi */}
           <div>
             <label className="text-xs font-semibold text-foreground block mb-1">
@@ -2289,11 +2279,7 @@ export const CreateRecordDialog: React.FC<CreateProps> = ({
                 type="date"
                 value={formData.recordDate}
                 onChange={e => setFormData({ ...formData, recordDate: e.target.value })}
-                disabled={isAuditSynced}
-                className={cn(
-                  "w-full h-9 px-3 rounded-lg border bg-background text-foreground text-xs outline-none tabular-nums",
-                  isAuditSynced && "bg-muted/60 text-muted-foreground cursor-not-allowed"
-                )}
+                className="w-full h-9 px-3 rounded-lg border bg-background text-foreground text-xs outline-none tabular-nums"
               />
             </div>
 
