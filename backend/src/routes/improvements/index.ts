@@ -119,7 +119,7 @@ export function getModuleGroup(sheetType: string, explicitGroup?: string): strin
   if (['HASTANE_IC_DENETIMLERI', 'MERKEZI_DENETIMLER', 'SAGLIK_DENETIMLERI', 'ITFAIYE_YANGIN_DENETIMLERI', 'DENETIMLER'].includes(sheetType)) {
     return 'DENETIMLER';
   }
-  if (['KAZANLAR', 'CHILLERLER', 'KLIMA_SANTRALLERI'].includes(sheetType)) {
+  if (['KAZANLAR', 'CHILLERLER', 'KLIMA_SANTRALLERI', 'DIGER_MEKANIK_EKIPMANLAR'].includes(sheetType)) {
     return 'MEKANIK';
   }
   if (['SULU_SONDURME_PK_BAKIM', 'GAZLI_SONDURME_PK_BAKIM', 'BASINCLANDIRMA_PK_BAKIM', 'YANGIN_ALGILAMA_PK_BAKIM'].includes(sheetType)) {
@@ -203,7 +203,7 @@ router.get('/dashboard-stats', async (req: AuthRequest, res: Response) => {
     const MODULE_SHEET_MAP: Record<string, string[]> = {
       DENETIMLER: ['HASTANE_IC_DENETIMLERI', 'MERKEZI_DENETIMLER', 'SAGLIK_DENETIMLERI', 'ITFAIYE_YANGIN_DENETIMLERI', 'DENETIMLER'],
       ELEKTRIK: ['ELEKTRIK_PK', 'TOPRAKLAMA_PK', 'PARATONER_PK', 'JENERATOR_PK', 'ELEKTRIK_PANO_KONTROLLERI', 'TRAFO', 'UPS'],
-      MEKANIK: ['KAZANLAR', 'CHILLERLER', 'KLIMA_SANTRALLERI'],
+      MEKANIK: ['KAZANLAR', 'CHILLERLER', 'KLIMA_SANTRALLERI', 'DIGER_MEKANIK_EKIPMANLAR'],
       YANGIN: ['SULU_SONDURME_PK_BAKIM', 'GAZLI_SONDURME_PK_BAKIM', 'BASINCLANDIRMA_PK_BAKIM', 'YANGIN_ALGILAMA_PK_BAKIM'],
     };
 
@@ -3011,44 +3011,64 @@ router.get('/periodic-reports', async (req: AuthRequest, res: Response) => {
       }
     });
 
-    // Her hastanenin en güncel raporunu eşle
-    const latestReportMap: Record<string, typeof reports[0]> = {};
+    // Her (hastane + ekipman) kombinasyonunun en güncel raporunu eşle
+    const latestByFacAndEquip: Record<string, typeof reports[0]> = {};
+    const reportCountByFacility: Record<string, number> = {};
+    const extractEqKey = (notes?: string | null) => {
+      const m = String(notes || '').trim().match(/^\[Ekipman:\s*([^\]]+)\]/i);
+      return m ? m[1].trim().toLocaleLowerCase('tr-TR') : '';
+    };
+
     reports.forEach(rep => {
-      if (!latestReportMap[rep.facilityId]) {
-        latestReportMap[rep.facilityId] = rep;
+      reportCountByFacility[rep.facilityId] = (reportCountByFacility[rep.facilityId] || 0) + 1;
+      const eqKey = extractEqKey(rep.notes);
+      const groupKey = `${rep.facilityId}::${eqKey}`;
+      if (!latestByFacAndEquip[groupKey]) {
+        latestByFacAndEquip[groupKey] = rep;
       }
     });
 
+    const reportsByFacility: Record<string, Array<typeof reports[0]>> = {};
+    Object.values(latestByFacAndEquip).forEach(rep => {
+      if (!reportsByFacility[rep.facilityId]) reportsByFacility[rep.facilityId] = [];
+      reportsByFacility[rep.facilityId].push(rep);
+    });
+
     const now = new Date();
-    const result = facilities
-      .map(fac => {
-        const rep = latestReportMap[fac.id] || null;
-        const counts = openCountsByFacility[fac.id] || { totalOpen: 0, criticalOpen: 0 };
+    const buildSummaryRow = (fac: typeof facilities[0], rep: typeof reports[0] | null) => {
+      const counts = openCountsByFacility[fac.id] || { totalOpen: 0, criticalOpen: 0 };
+      let isOverdue = false;
+      let daysRemaining: number | null = null;
+      if (rep && rep.nextInspectionDate) {
+        const nextDate = new Date(rep.nextInspectionDate);
+        const diffMs = nextDate.getTime() - now.getTime();
+        daysRemaining = Math.ceil(diffMs / (1000 * 60 * 60 * 24));
+        isOverdue = daysRemaining < 0;
+      }
 
-        let isOverdue = false;
-        let daysRemaining: number | null = null;
-        if (rep && rep.nextInspectionDate) {
-          const nextDate = new Date(rep.nextInspectionDate);
-          const diffMs = nextDate.getTime() - now.getTime();
-          daysRemaining = Math.ceil(diffMs / (1000 * 60 * 60 * 24));
-          isOverdue = daysRemaining < 0;
+      return {
+        facility: fac,
+        report: rep,
+        reportCount: reportCountByFacility[fac.id] || 0,
+        openCount: counts.totalOpen,
+        openCriticalCount: counts.criticalOpen,
+        isOverdue,
+        daysRemaining,
+      };
+    };
+
+    const result: Array<ReturnType<typeof buildSummaryRow>> = [];
+    for (const fac of facilities) {
+      const facReports = reportsByFacility[fac.id] || [];
+      const counts = openCountsByFacility[fac.id] || { totalOpen: 0, criticalOpen: 0 };
+      if (facReports.length > 0) {
+        for (const rep of facReports) {
+          result.push(buildSummaryRow(fac, rep));
         }
-
-        return {
-          facility: fac,
-          report: rep,
-          openCount: counts.totalOpen,
-          openCriticalCount: counts.criticalOpen,
-          isOverdue,
-          daysRemaining,
-        };
-      })
-      .filter(item => {
-        // Belirli bir hastane seçiliyse boş da olsa göster (kullanıcı rapor girebilsin)
-        if (facilityId && facilityId !== 'ALL') return true;
-        // Tüm hastaneler modunda: Raporu olmayan ve açık bulgusu 0 olanları gizle
-        return item.report !== null || item.openCount > 0;
-      });
+      } else if ((facilityId && facilityId !== 'ALL') || counts.totalOpen > 0) {
+        result.push(buildSummaryRow(fac, null));
+      }
+    }
 
     res.json({ success: true, data: result });
   } catch (error: any) {

@@ -23,7 +23,7 @@ echo.
 echo [3/4] Commit olusturuluyor...
 git --no-pager diff --cached --quiet
 if errorlevel 1 (
-    git commit -m "feat: elektrik/mekanik/yangin 1 yillik periyodik kontrol, KPI seridi, rapor yukleme ve isAuditSynced duzeltmesi"
+    git commit -m "feat: PK rapor yukleme/duzenleme, coklu ekipman rapor listesi, KPI seridi ve isAuditSynced duzeltmesi"
     if errorlevel 1 (
         echo HATA: Commit olusturulamadi.
         pause

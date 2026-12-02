@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { 
   ShieldCheck, ChevronDown, ChevronUp, Plus, History, AlertTriangle, 
-  CheckCircle2, Clock, Calendar, RefreshCw, FileText
+  CheckCircle2, Clock, Calendar, RefreshCw, FileText, Edit2
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -51,6 +51,7 @@ export const PeriodicControlPanel: React.FC<PeriodicControlPanelProps> = ({
 
   // Modallar
   const [showAddReportModal, setShowAddReportModal] = useState(false);
+  const [addModalFacilityId, setAddModalFacilityId] = useState<string | undefined>(undefined);
   const [reportToEdit, setReportToEdit] = useState<ImprovementPeriodicReport | null>(null);
   const [historyFacility, setHistoryFacility] = useState<{ id: string; name: string } | null>(null);
   const [nonConformityPrompt, setNonConformityPrompt] = useState<{
@@ -222,11 +223,12 @@ export const PeriodicControlPanel: React.FC<PeriodicControlPanelProps> = ({
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
           </Button>
 
-          {/* Yeni İşlem / Rapor Ekle Butonu (Görsel 2'yi tetikler) */}
+          {/* Yeni İşlem / Rapor Ekle Butonu */}
           <Button
             size="sm"
             onClick={() => {
               setReportToEdit(null);
+              setAddModalFacilityId(selectedFacilityId !== 'ALL' ? selectedFacilityId : undefined);
               setShowAddReportModal(true);
             }}
             className="h-8 text-xs font-bold bg-primary text-primary-foreground hover:bg-primary/90 shadow-2xs"
@@ -359,7 +361,7 @@ export const PeriodicControlPanel: React.FC<PeriodicControlPanelProps> = ({
                     : '—';
 
                   return (
-                    <tr key={item.facility.id} className="hover:bg-muted/30 transition-colors">
+                    <tr key={`${item.facility.id}-${rep?.id || 'empty'}`} className="hover:bg-muted/30 transition-colors">
                       
                       {/* 1. Hastane Adı */}
                       <td className="py-3 px-4 font-bold text-foreground">
@@ -411,17 +413,6 @@ export const PeriodicControlPanel: React.FC<PeriodicControlPanelProps> = ({
                                 {eqInfo.equipmentName}
                               </Badge>
                             )}
-                            {firstDoc && (
-                              <a
-                                href={firstDoc.url}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline"
-                                title={firstDoc.name}
-                              >
-                                <FileText className="w-3 h-3" /> Rapor
-                              </a>
-                            )}
                           </div>
 
                           {/* Sonraki Kontrol Tarihi */}
@@ -458,20 +449,79 @@ export const PeriodicControlPanel: React.FC<PeriodicControlPanelProps> = ({
                         </div>
                       </td>
 
-                      {/* 4. Aksiyon Butonları: Geçmiş & + Bulgu */}
+                      {/* 4. Aksiyon Butonları: Doküman İkonu (Yeşil/Kırmızı), Düzenle (veya Rapor Ekle), Geçmiş (varsa), + Bulgu */}
                       <td className="py-3 px-4 text-right">
                         <div className="flex items-center justify-end gap-1.5">
-                          
-                          {/* Geçmiş Butonu */}
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => setHistoryFacility({ id: item.facility.id, name: item.facility.shortName || item.facility.name })}
-                            className="h-7 px-2.5 text-xs text-muted-foreground hover:text-foreground"
-                          >
-                            <History className="w-3 h-3 mr-1" />
-                            Geçmiş
-                          </Button>
+                          {rep && (
+                            firstDoc ? (
+                              <a
+                                href={firstDoc.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center justify-center h-7 w-7 rounded-md border border-emerald-500/40 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/25 transition-colors"
+                                title={`Rapor dokümanını aç (${firstDoc.name})`}
+                              >
+                                <FileText className="w-3.5 h-3.5" />
+                              </a>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setAddModalFacilityId(item.facility.id);
+                                  setReportToEdit(rep);
+                                  setShowAddReportModal(true);
+                                }}
+                                className="inline-flex items-center justify-center h-7 w-7 rounded-md border border-red-500/40 bg-red-500/15 text-red-600 dark:text-red-400 hover:bg-red-500/25 transition-colors cursor-pointer"
+                                title="Rapor dokümanı eksik — yüklemek için tıklayın"
+                              >
+                                <FileText className="w-3.5 h-3.5" />
+                              </button>
+                            )
+                          )}
+
+                          {rep ? (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => {
+                                setAddModalFacilityId(item.facility.id);
+                                setReportToEdit(rep);
+                                setShowAddReportModal(true);
+                              }}
+                              className="h-7 px-2.5 text-xs font-medium"
+                              title="Bu satırdaki periyodik kontrol raporunu düzenle / rapor dosyası ekle"
+                            >
+                              <Edit2 className="w-3 h-3 mr-1" />
+                              Düzenle
+                            </Button>
+                          ) : (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => {
+                                setReportToEdit(null);
+                                setAddModalFacilityId(item.facility.id);
+                                setShowAddReportModal(true);
+                              }}
+                              className="h-7 px-2.5 text-xs font-medium"
+                            >
+                              <Plus className="w-3 h-3 mr-1" />
+                              Rapor Ekle
+                            </Button>
+                          )}
+
+                          {item.reportCount && item.reportCount > 1 && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => setHistoryFacility({ id: item.facility.id, name: item.facility.shortName || item.facility.name })}
+                              className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
+                              title="Önceki periyodik kontrol geçmişini gör"
+                            >
+                              <History className="w-3.5 h-3.5 mr-1" />
+                              {item.reportCount}
+                            </Button>
+                          )}
 
                           {/* + Bulgu Butonu */}
                           <Button
@@ -482,7 +532,6 @@ export const PeriodicControlPanel: React.FC<PeriodicControlPanelProps> = ({
                             <Plus className="w-3 h-3 mr-1" />
                             {isUygunDegil && item.openCount === 0 ? 'Madde Ekle' : 'Bulgu'}
                           </Button>
-
                         </div>
                       </td>
 
@@ -501,11 +550,12 @@ export const PeriodicControlPanel: React.FC<PeriodicControlPanelProps> = ({
           sheetType={sheetType}
           sheetTitle={sheetTitle}
           facilities={facilities}
-          defaultFacilityId={selectedFacilityId !== 'ALL' ? selectedFacilityId : undefined}
+          defaultFacilityId={addModalFacilityId || (selectedFacilityId !== 'ALL' ? selectedFacilityId : undefined)}
           reportToEdit={reportToEdit}
           onClose={() => {
             setShowAddReportModal(false);
             setReportToEdit(null);
+            setAddModalFacilityId(undefined);
           }}
           onSuccess={() => {
             fetchSummary();

@@ -183,6 +183,7 @@ export interface PeriodicControlSummaryItem {
     shortName: string;
   };
   report: ImprovementPeriodicReport | null;
+  reportCount?: number;
   openCount: number;
   openCriticalCount: number;
   isOverdue: boolean;

@@ -116,13 +116,18 @@ export const PeriodicReportModal: React.FC<PeriodicReportModalProps> = ({
   }, [formData.inspectionDate, isEditing]);
 
   const handleReportFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const selected = e.target.files;
+    const pickedFiles = e.target.files ? Array.from(e.target.files) : [];
     e.target.value = '';
-    if (!selected || selected.length === 0) return;
+    if (pickedFiles.length === 0) return;
 
+    const selectedFac = facilities.find((f) => f.id === formData.facilityId);
     setUploadingDoc(true);
     try {
-      const uploaded = await uploadImprovementFiles(Array.from(selected), 'periodic-reports');
+      const uploaded = await uploadImprovementFiles(
+        pickedFiles,
+        formData.facilityId || 'periodic-reports',
+        selectedFac?.shortName || selectedFac?.name || 'periodic-reports'
+      );
       if (uploaded.length > 0) {
         setDocuments((prev) => [...prev, ...uploaded]);
         toast.success(`${uploaded.length} rapor dosyası eklendi.`);
