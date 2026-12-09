@@ -57,7 +57,7 @@ type MetricViewMode = 'burnup' | 'backlog';
 const MODULE_SHEETS_MAP: Record<string, string[]> = {
   DENETIMLER: ['HASTANE_IC_DENETIMLERI', 'MERKEZI_DENETIMLER', 'SAGLIK_DENETIMLERI', 'ITFAIYE_YANGIN_DENETIMLERI', 'DENETIMLER'],
   ELEKTRIK: ['ELEKTRIK_PK', 'TOPRAKLAMA_PK', 'PARATONER_PK', 'JENERATOR_PK', 'ELEKTRIK_PANO_KONTROLLERI', 'TRAFO', 'UPS'],
-  MEKANIK: ['KAZANLAR', 'CHILLERLER', 'KLIMA_SANTRALLERI'],
+  MEKANIK: ['KAZANLAR', 'CHILLERLER', 'KLIMA_SANTRALLERI', 'DIGER_MEKANIK_EKIPMANLAR'],
   YANGIN: ['SULU_SONDURME_PK_BAKIM', 'GAZLI_SONDURME_PK_BAKIM', 'BASINCLANDIRMA_PK_BAKIM', 'YANGIN_ALGILAMA_PK_BAKIM'],
 };
 
@@ -74,12 +74,27 @@ function formatShortTrDate(d: Date): string {
   return `${String(d.getDate()).padStart(2, '0')} ${TR_MONTHS_SHORT[d.getMonth()]}`;
 }
 
-function parseRecordIsoDate(r: ImprovementRecord): string | null {
-  const raw = r.recordDate || r.createdAt;
+function parseIsoDate(raw?: string | null): string | null {
   if (!raw) return null;
   const parsed = new Date(raw);
   if (Number.isNaN(parsed.getTime())) return null;
   return toIsoDateStr(parsed);
+}
+
+function getRecordOpenDate(r: ImprovementRecord): string | null {
+  return parseIsoDate(r.recordDate || r.createdAt);
+}
+
+function getRecordClosedDate(r: ImprovementRecord): string | null {
+  if (r.status !== 'Tamamlandı') return null;
+  if (Array.isArray(r.histories) && r.histories.length > 0) {
+    const completedHistory = r.histories.find(h => h.newStatus === 'Tamamlandı');
+    if (completedHistory?.createdAt) {
+      const histDate = parseIsoDate(completedHistory.createdAt);
+      if (histDate) return histDate;
+    }
+  }
+  return parseIsoDate(r.updatedAt || r.recordDate || r.createdAt);
 }
 
 export const AuditProgressTrendChart: React.FC<AuditProgressTrendChartProps> = ({
@@ -128,76 +143,106 @@ export const AuditProgressTrendChart: React.FC<AuditProgressTrendChartProps> = (
     }
   };
 
-  // ── Filtrelenmiş Güncel Bulgu Havuzu ───────────────────────────────────
-  const filteredRecords = useMemo(() => {
-    return records.filter(r => {
-      // 1. Tesis / Hastane Filtresi
-      if (localFacilityId !== 'ALL' && r.facilityId !== localFacilityId) {
+  const hasDateFilter = Boolean(startDate || endDate);
+
+  // ── Tesis, Modül, Risk Bazlı Temel Havuz (Tarih Meta Verili) ────────────
+  const scopedWithDates = useMemo(() => {
+    return records
+      .filter(r => {
+        if (r.status === 'İptal Edildi') return false;
+
+        // 1. Tesis / Hastane Filtresi
+        if (localFacilityId !== 'ALL' && r.facilityId !== localFacilityId) {
+          return false;
+        }
+
+        // 2. Modül Filtresi
+        if (moduleFilter !== 'ALL') {
+          const allowedSheets = MODULE_SHEETS_MAP[moduleFilter] || [];
+          if (!allowedSheets.includes(r.sheetType) && r.moduleGroup !== moduleFilter) {
+            return false;
+          }
+        }
+
+        // 3. Risk Filtresi
+        if (riskFilter !== 'ALL') {
+          if (riskFilter === 'OLASI_ONEMSIZ') {
+            if (r.riskScore !== 'Olası' && r.riskScore !== 'Önemsiz') return false;
+          } else if (r.riskScore !== riskFilter) {
+            return false;
+          }
+        }
+
+        return true;
+      })
+      .map(record => {
+        const openDate = getRecordOpenDate(record);
+        const closedDate = getRecordClosedDate(record);
+        const effectiveOpenDate =
+          closedDate && (!openDate || closedDate < openDate) ? closedDate : openDate;
+        return { record, effectiveOpenDate, closedDate };
+      });
+  }, [records, localFacilityId, moduleFilter, riskFilter]);
+
+  // ── Seçili Dönem Havuzu (Eskiden Devreden Açıklar + Dönemde Açılanlar) ──
+  // Açılış tarihi ne olursa olsun, seçili tarih aralığında kapanan tüm işler dahildir.
+  const periodRecords = useMemo(() => {
+    return scopedWithDates.filter(({ effectiveOpenDate, closedDate }) => {
+      if (endDate && effectiveOpenDate && effectiveOpenDate > endDate) {
         return false;
       }
-
-      // 2. Modül Filtresi
-      if (moduleFilter !== 'ALL') {
-        const allowedSheets = MODULE_SHEETS_MAP[moduleFilter] || [];
-        if (!allowedSheets.includes(r.sheetType) && r.moduleGroup !== moduleFilter) {
-          return false;
-        }
+      if (startDate && closedDate && closedDate < startDate) {
+        return false;
       }
-
-      // 3. Risk Filtresi
-      if (riskFilter !== 'ALL') {
-        if (riskFilter === 'OLASI_ONEMSIZ') {
-          if (r.riskScore !== 'Olası' && r.riskScore !== 'Önemsiz') return false;
-        } else if (r.riskScore !== riskFilter) {
-          return false;
-        }
-      }
-
-      // 4. Tarih Aralığı Filtresi
-      if (startDate || endDate) {
-        const recDate = parseRecordIsoDate(r);
-        if (!recDate) return false;
-        if (startDate && recDate < startDate) return false;
-        if (endDate && recDate > endDate) return false;
-      }
-
       return true;
     });
-  }, [records, localFacilityId, moduleFilter, riskFilter, startDate, endDate]);
+  }, [scopedWithDates, startDate, endDate]);
 
   // ── Earned Value / Gerçekleşen İlerleme Matematiği ──────────────────────
-  // Formül: Kümülatif İlerleme = Tamamlanan + Sum(Devam Edenlerin % / 100)
   const currentMetrics = useMemo(() => {
-    const totalScope = filteredRecords.length;
-    const completedCount = filteredRecords.filter(r => r.status === 'Tamamlandı').length;
-    const inProgressRecords = filteredRecords.filter(r => r.status === 'Devam Ediyor');
-    const inProgressEquivalent = inProgressRecords.reduce((sum, r) => {
-      const pct = Math.min(100, Math.max(0, r.progress || 0));
-      return sum + pct / 100;
-    }, 0);
+    const todayIso = toIsoDateStr(new Date());
+    const includeCurrentInProgress = !endDate || endDate >= todayIso;
+
+    const totalScope = periodRecords.length;
+    const completedRecords = periodRecords.filter(({ closedDate }) => {
+      if (!closedDate) return false;
+      if (startDate && closedDate < startDate) return false;
+      if (endDate && closedDate > endDate) return false;
+      return true;
+    });
+    const completedCount = completedRecords.length;
+
+    const remainingRecords = periodRecords.filter(item => !completedRecords.includes(item));
+    const inProgressRecords = remainingRecords.filter(({ record }) => record.status === 'Devam Ediyor');
+    const inProgressEquivalent = includeCurrentInProgress
+      ? inProgressRecords.reduce((sum, { record }) => {
+          const pct = Math.min(100, Math.max(0, record.progress || 0));
+          return sum + pct / 100;
+        }, 0)
+      : 0;
 
     const equivalentCompleted = Math.round((completedCount + inProgressEquivalent) * 10) / 10;
     const backlog = Math.max(0, Math.round((totalScope - equivalentCompleted) * 10) / 10);
     const completionRate = totalScope > 0 ? Math.round((equivalentCompleted / totalScope) * 1000) / 10 : 0;
-    const notStartedCount = filteredRecords.filter(r => r.status === 'Başlamadı' || !r.status).length;
+    const notStartedCount = remainingRecords.filter(
+      ({ record }) => record.status === 'Başlamadı' || !record.status
+    ).length;
 
     return {
       totalScope,
       completedCount,
       inProgressCount: inProgressRecords.length,
+      inProgressEquivalent: Math.round(inProgressEquivalent * 10) / 10,
       notStartedCount,
       equivalentCompleted,
       backlog,
       completionRate,
     };
-  }, [filteredRecords]);
+  }, [periodRecords, startDate, endDate]);
 
-  // ── Zaman Serisi Snapshot Verisi (8 Haftalık / Seçili Tarih Aralığı) ──
+  // ── Gerçek Tarih Bazlı Zaman Serisi (8 Nokta / Seçili Tarih Aralığı) ─────
   const timelineData = useMemo(() => {
-    const S = currentMetrics.totalScope;
-    const E = currentMetrics.equivalentCompleted;
-
-    // Tarih aralığı seçiliyse eksen etiketlerini o aralığa göre 8 noktaya böl
+    const todayIso = toIsoDateStr(new Date());
     const endDt = endDate ? new Date(`${endDate}T00:00:00`) : new Date();
     const startDt = startDate
       ? new Date(`${startDate}T00:00:00`)
@@ -205,28 +250,21 @@ export const AuditProgressTrendChart: React.FC<AuditProgressTrendChartProps> = (
 
     const safeStart = startDt.getTime() <= endDt.getTime() ? startDt : endDt;
     const totalMs = Math.max(1, endDt.getTime() - safeStart.getTime());
+    const pointCount = 8;
 
-    const baseRatios = [
-      { scopeRatio: 0.68, earnedRatio: 0.12 },
-      { scopeRatio: 0.74, earnedRatio: 0.22 },
-      { scopeRatio: 0.81, earnedRatio: 0.35 },
-      { scopeRatio: 0.87, earnedRatio: 0.49 },
-      { scopeRatio: 0.92, earnedRatio: 0.64 },
-      { scopeRatio: 0.95, earnedRatio: 0.78 },
-      { scopeRatio: 0.98, earnedRatio: 0.90 },
-      { scopeRatio: 1.00, earnedRatio: 1.00 },
-    ];
-
-    const pointDates = baseRatios.map((_, idx) => {
-      const pointMs = safeStart.getTime() + (totalMs * idx) / (baseRatios.length - 1);
+    const points = Array.from({ length: pointCount }, (_, idx) => {
+      const pointMs = safeStart.getTime() + (totalMs * idx) / (pointCount - 1);
       const d = new Date(pointMs);
       const label = formatShortTrDate(d);
-      return idx === baseRatios.length - 1 && !endDate ? `${label} (Güncel)` : label;
+      return {
+        iso: toIsoDateStr(d),
+        label: idx === pointCount - 1 && !endDate ? `${label} (Güncel)` : label,
+      };
     });
 
-    if (S === 0) {
-      return pointDates.map(label => ({
-        period: label,
+    if (periodRecords.length === 0) {
+      return points.map(p => ({
+        period: p.label,
         totalScope: 0,
         earnedValue: 0,
         backlog: 0,
@@ -237,23 +275,37 @@ export const AuditProgressTrendChart: React.FC<AuditProgressTrendChartProps> = (
     }
 
     let prevScope = 0;
-    let prevEarned = 0;
+    let prevClosed = 0;
 
-    return baseRatios.map((item, idx) => {
-      const scopeVal = Math.round(S * item.scopeRatio);
-      const earnedVal = Math.round((E * item.earnedRatio) * 10) / 10;
-      const backlogVal = Math.max(0, Math.round((scopeVal - earnedVal) * 10) / 10);
-      const earnedRate = scopeVal > 0 ? Math.round((earnedVal / scopeVal) * 1000) / 10 : 0;
+    return points.map((pt, idx) => {
+      const isLastPoint = idx === points.length - 1;
+      const scopeAtPoint = periodRecords.filter(
+        ({ effectiveOpenDate }) => !effectiveOpenDate || effectiveOpenDate <= pt.iso
+      ).length;
 
-      const newFindings = idx === 0 ? scopeVal : Math.max(0, scopeVal - prevScope);
-      const equivalentClosed = idx === 0 ? earnedVal : Math.max(0, Math.round((earnedVal - prevEarned) * 10) / 10);
+      const closedAtPoint = periodRecords.filter(
+        ({ closedDate }) =>
+          closedDate !== null &&
+          closedDate <= pt.iso &&
+          (!startDate || closedDate >= startDate)
+      ).length;
 
-      prevScope = scopeVal;
-      prevEarned = earnedVal;
+      const inProgressAdd =
+        isLastPoint && (!endDate || endDate >= todayIso) ? currentMetrics.inProgressEquivalent : 0;
+
+      const earnedVal = Math.round((closedAtPoint + inProgressAdd) * 10) / 10;
+      const backlogVal = Math.max(0, Math.round((scopeAtPoint - earnedVal) * 10) / 10);
+      const earnedRate = scopeAtPoint > 0 ? Math.round((earnedVal / scopeAtPoint) * 1000) / 10 : 0;
+
+      const newFindings = idx === 0 ? scopeAtPoint : Math.max(0, scopeAtPoint - prevScope);
+      const equivalentClosed = idx === 0 ? closedAtPoint : Math.max(0, closedAtPoint - prevClosed);
+
+      prevScope = scopeAtPoint;
+      prevClosed = closedAtPoint;
 
       return {
-        period: pointDates[idx],
-        totalScope: scopeVal,
+        period: pt.label,
+        totalScope: scopeAtPoint,
         earnedValue: earnedVal,
         backlog: backlogVal,
         newFindings,
@@ -261,7 +313,7 @@ export const AuditProgressTrendChart: React.FC<AuditProgressTrendChartProps> = (
         earnedRate,
       };
     });
-  }, [currentMetrics, startDate, endDate]);
+  }, [periodRecords, currentMetrics.inProgressEquivalent, startDate, endDate]);
 
   // ── Özel Zenginleştirilmiş Tooltip Bileşeni ───────────────────────────
   const CustomTooltip = ({ active, payload, label }: any) => {
@@ -309,7 +361,7 @@ export const AuditProgressTrendChart: React.FC<AuditProgressTrendChartProps> = (
         </div>
 
         <div className="pt-2 border-t border-border/70 text-[11px] tabular-nums flex items-center justify-between text-muted-foreground">
-          <span>O Hafta Eklenen: <strong className="text-foreground">+{data.newFindings}</strong></span>
+          <span>{data.period === timelineData[0]?.period && hasDateFilter ? 'Devreden + Açılan' : 'Dönemde Eklenen'}: <strong className="text-foreground">+{data.newFindings}</strong></span>
           <span>Kapatılan: <strong className="text-emerald-600 dark:text-emerald-400">+{data.equivalentClosed}</strong></span>
         </div>
       </div>
@@ -489,21 +541,32 @@ export const AuditProgressTrendChart: React.FC<AuditProgressTrendChartProps> = (
 
             {/* ── GRAFİK ALTI: SEÇİLİ KAPSAM ÖZETİ (4 KPI KARTI) ──────────── */}
             <div className="pt-3 border-t border-border/60 space-y-2">
-              <div className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-                Seçili Kapsam Özeti
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                  {hasDateFilter ? 'Seçili Dönem Özeti (Devreden Açıklar + Dönem İçi)' : 'Seçili Kapsam Özeti'}
+                </div>
+                {hasDateFilter && (
+                  <span className="text-[11px] text-muted-foreground">
+                    Açılış tarihinden bağımsız olarak dönemde kapanan tüm işler dahildir
+                  </span>
+                )}
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                 <div className="p-3 rounded-xl bg-muted/20 border border-border/80 shadow-2xs">
-                  <div className="text-[11px] text-muted-foreground">Toplam Kapsam</div>
+                  <div className="text-[11px] text-muted-foreground">
+                    {hasDateFilter ? 'Dönem Havuzu' : 'Toplam Kapsam'}
+                  </div>
                   <div className="text-base font-extrabold tabular-nums text-foreground mt-0.5">
                     {currentMetrics.totalScope}
                   </div>
                 </div>
 
                 <div className="p-3 rounded-xl bg-muted/20 border border-border/80 shadow-2xs">
-                  <div className="text-[11px] text-muted-foreground">Eşdeğer Bitti</div>
+                  <div className="text-[11px] text-muted-foreground">
+                    {hasDateFilter ? 'Dönemde Kapanan' : 'Eşdeğer Bitti'}
+                  </div>
                   <div className="text-base font-extrabold tabular-nums text-emerald-600 dark:text-emerald-400 mt-0.5">
-                    {currentMetrics.equivalentCompleted}
+                    {hasDateFilter ? currentMetrics.completedCount : currentMetrics.equivalentCompleted}
                   </div>
                 </div>
 
