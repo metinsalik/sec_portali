@@ -149,8 +149,6 @@ export const AuditProgressTrendChart: React.FC<AuditProgressTrendChartProps> = (
   const scopedWithDates = useMemo(() => {
     return records
       .filter(r => {
-        if (r.status === 'İptal Edildi') return false;
-
         // 1. Tesis / Hastane Filtresi
         if (localFacilityId !== 'ALL' && r.facilityId !== localFacilityId) {
           return false;
