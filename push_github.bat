@@ -23,7 +23,7 @@ echo.
 echo [3/4] Commit olusturuluyor...
 git --no-pager diff --cached --quiet
 if errorlevel 1 (
-    git commit -m "fix: executive summary trend grafigi gercek kapanma tarihine gore guncellendi"
+    git commit -m "feat: mavi etiketli asansor PDF raporlarindan uygunsuzluk okuma ve kategori sistemi"
     if errorlevel 1 (
         echo HATA: Commit olusturulamadi.
         pause

@@ -2658,8 +2658,49 @@ model Elevator {
 
   facility    Facility             @relation(fields: [facilityId], references: [id], onDelete: Cascade)
   inspections ElevatorInspection[]
+  deficiencies ElevatorDeficiency[]
 
   @@index([facilityId])
+}
+
+model ElevatorDeficiencyCategory {
+  id           String   @id @default(uuid())
+  facilityId   String   @default("all")
+  name         String
+  codePrefixes String?
+  keywords     String?
+  color        String?  @default("#3b82f6")
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  deficiencies ElevatorDeficiency[]
+
+  @@unique([facilityId, name])
+}
+
+model ElevatorDeficiency {
+  id              String    @id @default(uuid())
+  elevatorId      String
+  categoryId      String?
+  categoryName    String?
+  itemNo          Int?
+  code            String?
+  severity        String    @default("Hafif Kusurlu")
+  description     String
+  status          String    @default("Açık")
+  sourceReportUrl String?
+  resolvedAt      DateTime?
+  notes           String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  elevator Elevator                    @relation(fields: [elevatorId], references: [id], onDelete: Cascade)
+  category ElevatorDeficiencyCategory? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+
+  @@index([elevatorId])
+  @@index([categoryId])
+  @@index([status])
 }
 
 model ElevatorInspection {

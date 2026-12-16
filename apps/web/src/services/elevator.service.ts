@@ -79,5 +79,41 @@ export const elevatorService = {
       throw new Error(err.error || 'Failed to import');
     }
     return res.json();
+  },
+  scanBluePdfs: async (facilityId?: string, dryRun = false) => {
+    const res = await api.post('/safety-management/elevators/scan-blue-pdfs', { facilityId, dryRun });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || 'PDF tarama başarısız');
+    }
+    return res.json();
+  },
+  parseElevatorPdf: async (id: string, reportUrl?: string) => {
+    const res = await api.post(`/safety-management/elevators/${id}/parse-pdf`, { reportUrl });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || 'PDF okunamadı');
+    }
+    return res.json();
+  },
+  getDeficiencies: async (id: string) => {
+    const res = await api.get(`/safety-management/elevators/${id}/deficiencies`);
+    if (!res.ok) throw new Error('Uygunsuzluklar yüklenemedi');
+    return res.json();
+  },
+  createDeficiency: async (id: string, data: any) => {
+    const res = await api.post(`/safety-management/elevators/${id}/deficiencies`, data);
+    if (!res.ok) throw new Error('Uygunsuzluk eklenemedi');
+    return res.json();
+  },
+  updateDeficiency: async (deficiencyId: string, data: any) => {
+    const res = await api.put(`/safety-management/elevators/deficiencies/${deficiencyId}`, data);
+    if (!res.ok) throw new Error('Uygunsuzluk güncellenemedi');
+    return res.json();
+  },
+  deleteDeficiency: async (deficiencyId: string) => {
+    const res = await api.delete(`/safety-management/elevators/deficiencies/${deficiencyId}`);
+    if (!res.ok) throw new Error('Uygunsuzluk silinemedi');
+    return res.json();
   }
 };

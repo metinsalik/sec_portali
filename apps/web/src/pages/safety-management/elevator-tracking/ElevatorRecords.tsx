@@ -3,7 +3,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { PlusCircle, Eye, Edit, Trash2, FileText, ChevronLeft, ChevronRight, ExternalLink } from 'lucide-react';
+import { PlusCircle, Eye, Edit, Trash2, FileText, ChevronLeft, ChevronRight, ExternalLink, FileSearch } from 'lucide-react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { elevatorService } from '@/services/elevator.service';
 import ElevatorDashboard from './components/ElevatorDashboard';
@@ -25,6 +25,7 @@ export default function ElevatorRecords() {
   const [quickViewElevator, setQuickViewElevator] = useState<any | null>(null);
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
   const [pdfReportUrl, setPdfReportUrl] = useState<string | null>(null);
+  const [isScanningBluePdfs, setIsScanningBluePdfs] = useState(false);
   const ITEMS_PER_PAGE = 20;
   const [searchParams, setSearchParams] = useSearchParams();
   const filters = React.useMemo(() => {
@@ -130,13 +131,34 @@ export default function ElevatorRecords() {
     setSearchParams({});
   };
 
+  const handleScanBluePdfs = async () => {
+    setIsScanningBluePdfs(true);
+    try {
+      const res = await elevatorService.scanBluePdfs(activeFacilityId, false);
+      toast.success(
+        `${res.totalBlueElevators || res.totalBlueWithReport} mavi asansörden ${res.totalBlueWithReport} raporlu bulundu, ${res.parsedCount} PDF okundu (${res.totalDeficiencies} uygunsuzluk).`
+      );
+      fetchElevators(activeFacilityId);
+    } catch (error: any) {
+      toast.error(error.message || 'Mavi etiketli PDF taraması başarısız');
+    } finally {
+      setIsScanningBluePdfs(false);
+    }
+  };
+
   return (
     <div className="space-y-4">
-      <div className="flex justify-between items-center">
+      <div className="flex flex-wrap justify-between items-center gap-2">
         <h2 className="text-2xl font-bold tracking-tight">Asansör Takip Yönetimi</h2>
-        <Button onClick={() => navigate('/safety-management/elevator-tracking/new', { state: { search: searchParams.toString() } })}>
-          <PlusCircle className="mr-2 h-4 w-4" /> Yeni Asansör
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button variant="outline" onClick={handleScanBluePdfs} disabled={isScanningBluePdfs}>
+            <FileSearch className="mr-2 h-4 w-4 text-blue-600" />
+            {isScanningBluePdfs ? 'PDF Okunuyor...' : "Mavi Etiket PDF'lerini Oku"}
+          </Button>
+          <Button onClick={() => navigate('/safety-management/elevator-tracking/new', { state: { search: searchParams.toString() } })}>
+            <PlusCircle className="mr-2 h-4 w-4" /> Yeni Asansör
+          </Button>
+        </div>
       </div>
 
       {!loading && (
@@ -144,6 +166,7 @@ export default function ElevatorRecords() {
           elevators={elevators} 
           onFilterChange={handleFilterChange} 
           onClearFilters={handleClearFilters}
+          onRefresh={() => fetchElevators(activeFacilityId)}
           activeFilters={filters}
         />
       )}
@@ -170,6 +193,7 @@ export default function ElevatorRecords() {
                       <TableHead>Marka</TableHead>
                       <TableHead>Son Muayene</TableHead>
                       <TableHead>Sonraki Muayene</TableHead>
+                      <TableHead>Uygunsuzluklar</TableHead>
                       <TableHead>Rapor</TableHead>
                       <TableHead className="text-right">İşlemler</TableHead>
                     </TableRow>
@@ -213,6 +237,26 @@ export default function ElevatorRecords() {
                         <TableCell>{elevator.brand || '-'}</TableCell>
                         <TableCell>{elevator.lastInspectionDate ? format(new Date(elevator.lastInspectionDate), 'dd.MM.yyyy') : '-'}</TableCell>
                         <TableCell>{elevator.nextInspectionDate ? format(new Date(elevator.nextInspectionDate), 'dd.MM.yyyy') : '-'}</TableCell>
+                        <TableCell>
+                          {(() => {
+                            const defs = elevator.deficiencies || [];
+                            if (defs.length === 0) return '-';
+                            const openCount = defs.filter((d: any) => d.status === 'Açık').length;
+                            const cats = Array.from(new Set(defs.map((d: any) => d.categoryName).filter(Boolean)));
+                            return (
+                              <div className="flex flex-col gap-1 max-w-[200px]">
+                                <Badge variant="outline" className="w-fit text-[11px] font-semibold bg-amber-50 text-amber-700 border-amber-200">
+                                  {openCount} Açık / {defs.length} Toplam
+                                </Badge>
+                                {cats.length > 0 && (
+                                  <span className="text-[10px] text-muted-foreground truncate" title={cats.join(', ')}>
+                                    {cats.slice(0, 2).join(', ')}{cats.length > 2 ? ` +${cats.length - 2}` : ''}
+                                  </span>
+                                )}
+                              </div>
+                            );
+                          })()}
+                        </TableCell>
                         <TableCell>
                           {elevator.reportUrl ? (
                             <Button variant="ghost" size="icon" onClick={(e) => { e.stopPropagation(); setPdfReportUrl(BASE_URL + elevator.reportUrl); }} className="text-blue-500 hover:text-blue-700">

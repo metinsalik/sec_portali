@@ -11,7 +11,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Textarea } from '@/components/ui/textarea';
-import { ArrowLeft, PlusCircle, FileText, Upload, Save, X, Edit, ExternalLink, ChevronDown } from 'lucide-react';
+import { ArrowLeft, PlusCircle, FileText, Upload, Save, X, Edit, ExternalLink, ChevronDown, FileSearch, CheckCircle2, Trash2 } from 'lucide-react';
 import { elevatorService } from '@/services/elevator.service';
 import { elevatorSettingsService } from '@/services/elevator-settings.service';
 import { format } from 'date-fns';
@@ -71,6 +71,11 @@ export default function ElevatorDetail() {
   const [types, setTypes] = useState<any[]>([]);
   const [statuses, setStatuses] = useState<any[]>([]);
   const [labels, setLabels] = useState<any[]>([]);
+  const [deficiencyCategories, setDeficiencyCategories] = useState<any[]>([]);
+  const [selectedDefCategory, setSelectedDefCategory] = useState<string>('ALL');
+  const [isParsingPdf, setIsParsingPdf] = useState(false);
+  const [isDefModalOpen, setIsDefModalOpen] = useState(false);
+  const [newDef, setNewDef] = useState({ categoryId: '', code: '', description: '', severity: 'Hafif Kusurlu' });
 
   const { data: facilities = [] } = useQuery<any[]>({
     queryKey: ['facilities'],
@@ -84,13 +89,15 @@ export default function ElevatorDetail() {
       elevatorSettingsService.getMaintenanceCompanies('all'),
       elevatorSettingsService.getTypes('all'),
       elevatorSettingsService.getStatuses('all'),
-      elevatorSettingsService.getLabels('all')
-    ]).then(([b, c, t, s, l]) => {
+      elevatorSettingsService.getLabels('all'),
+      elevatorSettingsService.getDeficiencyCategories('all')
+    ]).then(([b, c, t, s, l, dc]) => {
       setBrands(b.filter((x: any) => x.isActive));
       setCompanies(c.filter((x: any) => x.isActive));
       setTypes(t.filter((x: any) => x.isActive));
       setStatuses(s.filter((x: any) => x.isActive));
       setLabels(l.filter((x: any) => x.isActive));
+      setDeficiencyCategories((Array.isArray(dc) ? dc : []).filter((x: any) => x.isActive));
     }).catch(console.error);
   }, []);
 
@@ -246,6 +253,57 @@ export default function ElevatorDetail() {
     } catch (error) {
       console.error(error);
       toast.error('Muayene eklenemedi');
+    }
+  };
+
+  const handleParseElevatorPdf = async () => {
+    if (!id || isNew) return;
+    setIsParsingPdf(true);
+    try {
+      const res = await elevatorService.parseElevatorPdf(id);
+      toast.success(`${res.foundCount || 0} uygunsuzluk PDF raporundan okundu ve kategorize edildi.`);
+      fetchElevator();
+    } catch (error: any) {
+      toast.error(error.message || 'PDF raporundan uygunsuzluk okunamadı');
+    } finally {
+      setIsParsingPdf(false);
+    }
+  };
+
+  const handleToggleDeficiencyStatus = async (def: any) => {
+    const nextStatus = def.status === 'Giderildi' ? 'Açık' : 'Giderildi';
+    try {
+      await elevatorService.updateDeficiency(def.id, { status: nextStatus });
+      toast.success(nextStatus === 'Giderildi' ? 'Uygunsuzluk giderildi olarak işaretlendi' : 'Uygunsuzluk tekrar açıldı');
+      fetchElevator();
+    } catch (error: any) {
+      toast.error(error.message || 'Durum güncellenemedi');
+    }
+  };
+
+  const handleDeleteDeficiency = async (defId: string) => {
+    try {
+      await elevatorService.deleteDeficiency(defId);
+      toast.success('Uygunsuzluk silindi');
+      fetchElevator();
+    } catch (error: any) {
+      toast.error(error.message || 'Silinemedi');
+    }
+  };
+
+  const handleAddManualDeficiency = async () => {
+    if (!id || !newDef.description.trim()) {
+      toast.error('Uygunsuzluk açıklaması zorunludur');
+      return;
+    }
+    try {
+      await elevatorService.createDeficiency(id, newDef);
+      toast.success('Uygunsuzluk eklendi');
+      setIsDefModalOpen(false);
+      setNewDef({ categoryId: '', code: '', description: '', severity: 'Hafif Kusurlu' });
+      fetchElevator();
+    } catch (error: any) {
+      toast.error(error.message || 'Eklenemedi');
     }
   };
 
@@ -699,6 +757,181 @@ export default function ElevatorDetail() {
           </CardContent>
         </Card>
       )}
+
+      {!isNew && (
+        <Card className="shadow-sm">
+          <CardHeader className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <CardTitle className="flex items-center gap-2">
+                Tespit Edilen Uygunsuzluklar
+                <Badge variant="outline" className="tabular-nums">
+                  {(elevator.deficiencies || []).filter((d: any) => d.status === 'Açık').length} Açık / {(elevator.deficiencies || []).length} Toplam
+                </Badge>
+              </CardTitle>
+              <CardDescription>PDF muayene raporundan okunan veya manuel eklenen uygunsuzluk maddeleri ve kategorileri</CardDescription>
+            </div>
+            <div className="flex items-center gap-2 flex-wrap">
+              {elevator.reportUrl && (
+                <Button variant="outline" size="sm" onClick={handleParseElevatorPdf} disabled={isParsingPdf}>
+                  <FileSearch className="mr-2 h-4 w-4 text-blue-600" />
+                  {isParsingPdf ? 'Okunuyor...' : "PDF'ten Oku"}
+                </Button>
+              )}
+              <Button size="sm" onClick={() => setIsDefModalOpen(true)}>
+                <PlusCircle className="mr-2 h-4 w-4" /> Uygunsuzluk Ekle
+              </Button>
+            </div>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            {(() => {
+              const allDefs = elevator.deficiencies || [];
+              if (allDefs.length === 0) {
+                return (
+                  <div className="text-center py-6 text-gray-500 text-sm">
+                    Henüz kayıtlı uygunsuzluk bulunmuyor.{elevator.reportUrl ? ' Yukarıdaki "PDF\'ten Oku" butonu ile rapordaki maddeleri otomatik çekebilirsiniz.' : ''}
+                  </div>
+                );
+              }
+              const catCounts: Record<string, number> = {};
+              allDefs.forEach((d: any) => {
+                const cname = d.category?.name || d.categoryName || 'Genel / Diğer';
+                catCounts[cname] = (catCounts[cname] || 0) + 1;
+              });
+              const filteredDefs = selectedDefCategory === 'ALL'
+                ? allDefs
+                : allDefs.filter((d: any) => (d.category?.name || d.categoryName || 'Genel / Diğer') === selectedDefCategory);
+
+              return (
+                <>
+                  <div className="flex flex-wrap gap-1.5">
+                    <Button
+                      variant={selectedDefCategory === 'ALL' ? 'default' : 'outline'}
+                      size="sm"
+                      className="h-7 text-xs"
+                      onClick={() => setSelectedDefCategory('ALL')}
+                    >
+                      Tümü ({allDefs.length})
+                    </Button>
+                    {Object.entries(catCounts).map(([cname, cnt]) => (
+                      <Button
+                        key={cname}
+                        variant={selectedDefCategory === cname ? 'default' : 'outline'}
+                        size="sm"
+                        className="h-7 text-xs"
+                        onClick={() => setSelectedDefCategory(cname)}
+                      >
+                        {cname} ({cnt})
+                      </Button>
+                    ))}
+                  </div>
+
+                  <div className="overflow-x-auto">
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead className="w-16">No</TableHead>
+                          <TableHead className="w-24">Madde</TableHead>
+                          <TableHead className="w-48">Kategori</TableHead>
+                          <TableHead>Uygunsuzluk Açıklaması</TableHead>
+                          <TableHead className="w-28">Durum</TableHead>
+                          <TableHead className="w-28 text-right">İşlem</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {filteredDefs.map((def: any, idx: number) => {
+                          const catName = def.category?.name || def.categoryName || 'Genel / Diğer';
+                          const catColor = def.category?.color || '#3b82f6';
+                          const isResolved = def.status === 'Giderildi';
+                          return (
+                            <TableRow key={def.id} className={isResolved ? 'opacity-60' : ''}>
+                              <TableCell className="text-xs tabular-nums">{def.itemNo || idx + 1}</TableCell>
+                              <TableCell className="text-xs font-mono">{def.code || '-'}</TableCell>
+                              <TableCell>
+                                <Badge variant="outline" className="text-[11px] font-medium" style={{ borderColor: catColor, color: catColor }}>
+                                  {catName}
+                                </Badge>
+                              </TableCell>
+                              <TableCell className="text-xs leading-relaxed">{def.description}</TableCell>
+                              <TableCell>
+                                <Badge className={isResolved ? 'bg-emerald-600 text-white' : 'bg-amber-500 text-white'}>
+                                  {def.status}
+                                </Badge>
+                              </TableCell>
+                              <TableCell className="text-right whitespace-nowrap">
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  title={isResolved ? 'Tekrar Aç' : 'Giderildi İşaretle'}
+                                  onClick={() => handleToggleDeficiencyStatus(def)}
+                                >
+                                  <CheckCircle2 className={`h-4 w-4 ${isResolved ? 'text-emerald-600' : 'text-gray-400 hover:text-emerald-600'}`} />
+                                </Button>
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  title="Sil"
+                                  onClick={() => handleDeleteDeficiency(def.id)}
+                                >
+                                  <Trash2 className="h-4 w-4 text-red-500" />
+                                </Button>
+                              </TableCell>
+                            </TableRow>
+                          );
+                        })}
+                      </TableBody>
+                    </Table>
+                  </div>
+                </>
+              );
+            })()}
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Manuel Uygunsuzluk Ekleme Modalı */}
+      <Dialog open={isDefModalOpen} onOpenChange={setIsDefModalOpen}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Yeni Uygunsuzluk Ekle</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4 py-3">
+            <div className="space-y-2">
+              <Label>Kategori</Label>
+              <Select value={newDef.categoryId} onValueChange={(val) => setNewDef({ ...newDef, categoryId: val })}>
+                <SelectTrigger>
+                  <SelectValue placeholder="Kategori Seçin" />
+                </SelectTrigger>
+                <SelectContent>
+                  {deficiencyCategories.map(c => (
+                    <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-2">
+              <Label>Madde Kodu (Opsiyonel)</Label>
+              <Input
+                value={newDef.code}
+                onChange={(e) => setNewDef({ ...newDef, code: e.target.value })}
+                placeholder="Örn: 1.01.02"
+              />
+            </div>
+            <div className="space-y-2">
+              <Label>Uygunsuzluk Açıklaması *</Label>
+              <Textarea
+                value={newDef.description}
+                onChange={(e) => setNewDef({ ...newDef, description: e.target.value })}
+                placeholder="Tespit edilen uygunsuzluğu yazınız..."
+                className="min-h-[90px]"
+              />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setIsDefModalOpen(false)}>İptal</Button>
+            <Button onClick={handleAddManualDeficiency}>Kaydet</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* Muayene Ekleme Modalı */}
       <Dialog open={isModalOpen} onOpenChange={setIsModalOpen}>

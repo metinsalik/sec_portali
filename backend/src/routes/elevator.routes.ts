@@ -74,6 +74,41 @@ router.post('/import', uploadMemory.single('file'), async (req, res) => {
   }
 });
 
+// Bulk scan blue-labeled elevator PDFs
+router.post('/scan-blue-pdfs', async (req, res) => {
+  try {
+    const { facilityId, dryRun } = req.body || {};
+    const result = await elevatorService.scanBlueElevatorPdfs(facilityId, Boolean(dryRun));
+    res.json(result);
+  } catch (error: any) {
+    console.error('Error scanning blue elevator PDFs:', error);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Update / delete individual deficiency
+router.put('/deficiencies/:deficiencyId', async (req, res) => {
+  try {
+    const { deficiencyId } = req.params;
+    const updated = await elevatorService.updateDeficiency(deficiencyId, req.body);
+    res.json(updated);
+  } catch (error: any) {
+    console.error('Error updating deficiency:', error);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+router.delete('/deficiencies/:deficiencyId', async (req, res) => {
+  try {
+    const { deficiencyId } = req.params;
+    await elevatorService.deleteDeficiency(deficiencyId);
+    res.json({ success: true });
+  } catch (error: any) {
+    console.error('Error deleting deficiency:', error);
+    res.status(500).json({ error: error.message });
+  }
+});
+
 // Get single elevator
 router.get('/:id', async (req, res) => {
   try {
@@ -108,6 +143,42 @@ router.post('/:id/inspections', async (req, res) => {
     res.status(201).json(inspection);
   } catch (error: any) {
     console.error('Error adding inspection:', error);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Parse PDF report for a single elevator
+router.post('/:id/parse-pdf', async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { reportUrl } = req.body || {};
+    const result = await elevatorService.parseElevatorReportById(id, reportUrl);
+    res.json(result);
+  } catch (error: any) {
+    console.error('Error parsing elevator PDF:', error);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Get / create deficiencies for an elevator
+router.get('/:id/deficiencies', async (req, res) => {
+  try {
+    const { id } = req.params;
+    const list = await elevatorService.getDeficiencies(id);
+    res.json(list);
+  } catch (error: any) {
+    console.error('Error fetching deficiencies:', error);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+router.post('/:id/deficiencies', async (req, res) => {
+  try {
+    const { id } = req.params;
+    const created = await elevatorService.createDeficiency(id, req.body);
+    res.status(201).json(created);
+  } catch (error: any) {
+    console.error('Error creating deficiency:', error);
     res.status(500).json({ error: error.message });
   }
 });

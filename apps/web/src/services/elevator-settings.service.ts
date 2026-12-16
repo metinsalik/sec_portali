@@ -114,5 +114,39 @@ export const elevatorSettingsService = {
   deleteLabel: async (id: string) => {
     const res = await api.delete(`/safety-management/elevator-settings/labels/${id}`);
     return res.json();
+  },
+
+  // Deficiency Categories
+  getDeficiencyCategories: async (facilityId?: string) => {
+    const url = facilityId
+      ? `/safety-management/elevator-settings/deficiency-categories?facilityId=${facilityId}`
+      : '/safety-management/elevator-settings/deficiency-categories';
+    const res = await api.get(url);
+    return res.json();
+  },
+  addDeficiencyCategory: async (data: {
+    facilityId: string;
+    name: string;
+    codePrefixes?: string;
+    keywords?: string;
+    color?: string;
+  }) => {
+    const res = await api.post('/safety-management/elevator-settings/deficiency-categories', data);
+    return res.json();
+  },
+  updateDeficiencyCategory: async (
+    id: string,
+    data: { name?: string; codePrefixes?: string; keywords?: string; color?: string; facilityId?: string }
+  ) => {
+    const res = await api.put(`/safety-management/elevator-settings/deficiency-categories/${id}`, data);
+    return res.json();
+  },
+  toggleDeficiencyCategory: async (id: string, isActive: boolean) => {
+    const res = await api.put(`/safety-management/elevator-settings/deficiency-categories/${id}/toggle`, { isActive });
+    return res.json();
+  },
+  deleteDeficiencyCategory: async (id: string) => {
+    const res = await api.delete(`/safety-management/elevator-settings/deficiency-categories/${id}`);
+    return res.json();
   }
 };
