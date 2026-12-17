@@ -11,7 +11,9 @@ const prisma = new PrismaClient();
 
 export const elevatorService = {
   getElevators: async (facilityId: string, filters?: { brand?: string; maintenanceCompany?: string; label?: string; type?: string; inspectionStatus?: string }) => {
-    const whereClause: any = {};
+    const whereClause: any = {
+      facility: { isActive: true }
+    };
     if (facilityId !== 'all') {
       whereClause.facilityId = facilityId;
     }
@@ -171,7 +173,9 @@ export const elevatorService = {
   },
 
   scanBlueElevatorPdfs: async (facilityId?: string, dryRun = false) => {
-    const whereClause: any = {};
+    const whereClause: any = {
+      facility: { isActive: true }
+    };
     if (facilityId && facilityId !== 'all') {
       whereClause.facilityId = facilityId;
     }
@@ -427,6 +431,7 @@ export const elevatorService = {
 
   generateTemplate: async () => {
     const facilities = await prisma.facility.findMany({
+      where: { isActive: true },
       select: { name: true },
       orderBy: { name: 'asc' }
     });

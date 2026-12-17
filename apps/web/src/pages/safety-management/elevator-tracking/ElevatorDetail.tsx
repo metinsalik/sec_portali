@@ -390,7 +390,7 @@ export default function ElevatorDetail() {
                     <SelectValue placeholder="Tesis Seçin" />
                   </SelectTrigger>
                   <SelectContent>
-                    {facilities.filter((f: any) => isAdmin || user?.facilities?.some(uf => uf.facilityId === f.id)).map((f: any) => (
+                    {facilities.filter((f: any) => f.isActive !== false && (isAdmin || user?.facilities?.some(uf => uf.facilityId === f.id))).map((f: any) => (
                       <SelectItem key={f.id} value={f.id}>{f.name}</SelectItem>
                     ))}
                   </SelectContent>
