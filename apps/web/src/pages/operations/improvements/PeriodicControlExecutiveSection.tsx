@@ -81,7 +81,7 @@ export const PeriodicControlExecutiveSection: React.FC<PeriodicControlExecutiveS
   selectedFacilityIds,
   onSelectSheetAndFacility,
 }) => {
-  const [isOpen, setIsOpen] = useState(true);
+  const [isOpen, setIsOpen] = useState(false);
   const [selectedModule, setSelectedModule] = useState<'ALL' | 'MEKANIK' | 'ELEKTRIK' | 'YANGIN'>('ALL');
   const [resultFilter, setResultFilter] = useState<'ALL' | 'Uygun' | 'Uygun Değil'>('ALL');
   const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
