@@ -6,6 +6,12 @@ import multer from 'multer';
 import sharp from 'sharp';
 import { authMiddleware, AuthRequest } from '../../middleware/auth';
 import { syncImprovementHistoryToAuditFinding } from '../../services/auditImprovementSync';
+import { PDFDocument } from 'pdf-lib';
+import {
+  parsePeriodicControlPdfBuffer,
+  parseBulkPeriodicPdfBuffer,
+  splitPdfPagesToFile,
+} from '../../services/periodic-pdf.service';
 
 const router = Router();
 const prisma = new PrismaClient();
@@ -25,6 +31,13 @@ const uploadMemory = multer({
   storage: multer.memoryStorage(),
   limits: {
     fileSize: 35 * 1024 * 1024, // 35MB max ham dosya boyutu
+  }
+});
+
+const uploadBulkPdfMemory = multer({
+  storage: multer.memoryStorage(),
+  limits: {
+    fileSize: 100 * 1024 * 1024, // 100MB max toplu PK PDF boyutu
   }
 });
 
@@ -701,6 +714,144 @@ router.get('/dashboard-stats', async (req: AuthRequest, res: Response) => {
     const weightedPct = Math.round(weightedRatio * 100) / 100;
     const avgInProgress = inProgress > 0 ? Math.round(inProgressProgressSum / inProgress) : 0;
 
+    // En güncel PK raporu "Uygun Değil" olan tesisleri getir (Yönetici özeti uyarısı için)
+    const pkWhere: any = {};
+    if (!isAdmin && user.facilities && user.facilities.length > 0) {
+      pkWhere.facilityId = facilityId && facilityId !== 'ALL' && user.facilities.includes(facilityId as string)
+        ? (facilityId as string)
+        : { in: user.facilities };
+    } else if (facilityId && facilityId !== 'ALL') {
+      pkWhere.facilityId = facilityId as string;
+    }
+    if (moduleGroup && moduleGroup !== 'ALL') {
+      const allowedSheets = MODULE_SHEET_MAP[moduleGroup as string] || [];
+      pkWhere.OR = [
+        { moduleGroup: moduleGroup as string },
+        { sheetType: { in: allowedSheets } }
+      ];
+    }
+
+    const allPkReports = await prisma.improvementPeriodicReport.findMany({
+      where: pkWhere,
+      include: {
+        facility: { select: { id: true, name: true, shortName: true } },
+        _count: {
+          select: {
+            records: {
+              where: {
+                status: { notIn: ['Tamamlandı', 'İptal Edildi'] },
+                isArchived: false,
+              },
+            },
+          },
+        },
+      },
+      orderBy: [
+        { inspectionDate: 'desc' },
+        { startDate: 'desc' },
+        { createdAt: 'desc' }
+      ]
+    });
+
+    const latestPkByGroup: Record<string, typeof allPkReports[0]> = {};
+    for (const rep of allPkReports) {
+      const eqMatch = String(rep.notes || '').trim().match(/^\[Ekipman:\s*([^\]]+)\]/i);
+      const eqKey = eqMatch ? eqMatch[1].trim().toLocaleLowerCase('tr-TR') : '';
+      const key = `${rep.facilityId}::${rep.sheetType}::${eqKey}`;
+      if (!latestPkByGroup[key]) {
+        latestPkByGroup[key] = rep;
+      }
+    }
+
+    const PK_SHEET_LABELS: Record<string, string> = {
+      ELEKTRIK_PK: 'Elektrik PK',
+      TOPRAKLAMA_PK: 'Topraklama PK',
+      PARATONER_PK: 'Paratoner PK',
+      JENERATOR_PK: 'Jeneratör PK & Bakım',
+      ELEKTRIK_PANO_KONTROLLERI: 'Elektrik Pano Kontrolleri',
+      TRAFO: 'Trafo PK & Bakım',
+      UPS: 'UPS PK & Bakım',
+      KAZANLAR: 'Kazanlar',
+      CHILLERLER: 'Chillerler',
+      KLIMA_SANTRALLERI: 'Klima Santralleri',
+      DIGER_MEKANIK_EKIPMANLAR: 'Diğer Mekanik Ekipmanlar',
+      SULU_SONDURME_PK_BAKIM: 'Sulu Söndürme PK & Bakım',
+      GAZLI_SONDURME_PK_BAKIM: 'Gazlı Söndürme PK & Bakım',
+      BASINCLANDIRMA_PK_BAKIM: 'Basınçlandırma Sistemleri PK & Bakım',
+      YANGIN_ALGILAMA_PK_BAKIM: 'Yangın Algılama ve Uyarı Sistemleri PK & Bakım',
+    };
+
+    const resolvePkModuleGroup = (sheetType: string, modGroup?: string | null): 'MEKANIK' | 'ELEKTRIK' | 'YANGIN' => {
+      if (['ELEKTRIK_PK', 'TOPRAKLAMA_PK', 'PARATONER_PK', 'JENERATOR_PK', 'ELEKTRIK_PANO_KONTROLLERI', 'TRAFO', 'UPS'].includes(sheetType)) {
+        return 'ELEKTRIK';
+      }
+      if (['SULU_SONDURME_PK_BAKIM', 'GAZLI_SONDURME_PK_BAKIM', 'BASINCLANDIRMA_PK_BAKIM', 'YANGIN_ALGILAMA_PK_BAKIM'].includes(sheetType)) {
+        return 'YANGIN';
+      }
+      if (['KAZANLAR', 'CHILLERLER', 'KLIMA_SANTRALLERI', 'DIGER_MEKANIK_EKIPMANLAR'].includes(sheetType)) {
+        return 'MEKANIK';
+      }
+      if (modGroup === 'ELEKTRIK' || modGroup === 'YANGIN' || modGroup === 'MEKANIK') {
+        return modGroup;
+      }
+      return 'MEKANIK';
+    };
+
+    const resolvePkReportCategory = (sheetType: string, equipmentName: string): string => {
+      const eqLower = equipmentName.toLocaleLowerCase('tr-TR');
+      if (sheetType === 'DIGER_MEKANIK_EKIPMANLAR') {
+        if (!equipmentName) return 'Diğer Mekanik Ekipmanlar';
+        const dashIdx = equipmentName.indexOf(' - ');
+        return dashIdx > 0 ? equipmentName.slice(0, dashIdx).trim() : equipmentName;
+      }
+      if (sheetType === 'SULU_SONDURME_PK_BAKIM' && (eqLower === 'tüp' || eqLower.startsWith('yangın söndürme tüp'))) {
+        return 'Yangın Söndürme Tüpü';
+      }
+      if (sheetType === 'ELEKTRIK_PK' && eqLower.includes('acil aydınlatma')) {
+        return 'Acil Aydınlatma ve Yönlendirme';
+      }
+      if (sheetType === 'UPS' && eqLower.includes('akü')) {
+        return 'Akü Odası';
+      }
+      return PK_SHEET_LABELS[sheetType] || sheetType;
+    };
+
+    const latestPkReports = Object.values(latestPkByGroup);
+
+    const periodicControlItems = latestPkReports.map((rep) => {
+      const eqMatch = String(rep.notes || '').trim().match(/^\[Ekipman:\s*([^\]]+)\]/i);
+      const equipmentName = eqMatch ? eqMatch[1].trim() : '';
+      const resolvedMod = resolvePkModuleGroup(rep.sheetType, rep.moduleGroup);
+      const reportCategory = resolvePkReportCategory(rep.sheetType, equipmentName);
+      return {
+        id: rep.id,
+        facilityId: rep.facilityId,
+        facilityName: rep.facility?.shortName || rep.facility?.name || rep.facilityId,
+        moduleGroup: resolvedMod,
+        sheetType: rep.sheetType,
+        reportCategory,
+        equipmentName: equipmentName || PK_SHEET_LABELS[rep.sheetType] || rep.sheetType,
+        reportNo: rep.reportNo,
+        inspectionDate: rep.inspectionDate || rep.startDate,
+        nextInspectionDate: rep.nextInspectionDate,
+        result: rep.result === 'Uygun Değil' ? 'Uygun Değil' : 'Uygun',
+        openFindingsCount: rep._count?.records || 0,
+      };
+    });
+
+    const nonCompliantPeriodicReports = periodicControlItems
+      .filter((item) => item.result === 'Uygun Değil')
+      .map((item) => ({
+        id: item.id,
+        facilityId: item.facilityId,
+        facilityName: item.facilityName,
+        moduleGroup: item.moduleGroup,
+        sheetType: item.sheetType,
+        reportNo: item.reportNo,
+        inspectionDate: item.inspectionDate,
+        result: item.result,
+      }));
+
     res.json({
       success: true,
       data: {
@@ -740,10 +891,106 @@ router.get('/dashboard-stats', async (req: AuthRequest, res: Response) => {
         hospitals: Object.values(hospitalCounts).sort((a, b) => b.total - a.total),
         hospitalComparison: groupHospitals,
         categories: categoryCounts,
+        nonCompliantPeriodicReports,
+        periodicControlSummary: {
+          items: periodicControlItems,
+        },
       }
     });
   } catch (error: any) {
     console.error('Error fetching improvement dashboard stats:', error);
+    res.status(500).json({ success: false, message: error.message });
+  }
+});
+
+// 2.5 TERMİN TARİHİ GEÇMİŞ İŞLERİ LİSTELE (Tesis bazlı özet + tüm geciken bulgular)
+router.get('/overdue', async (req: AuthRequest, res: Response) => {
+  try {
+    const { facilityId } = req.query;
+    const user = getUser(req);
+    const isAdmin = !!(user.isAdmin || user.isManagement || user.roles?.includes('admin') || user.roles?.includes('management'));
+
+    const startOfToday = new Date();
+    startOfToday.setHours(0, 0, 0, 0);
+
+    const where: any = {
+      isArchived: false,
+      dueDate: { lt: startOfToday },
+      status: { notIn: ['Tamamlandı', 'İptal Edildi'] },
+    };
+
+    if (!isAdmin && user.facilities && user.facilities.length > 0) {
+      if (facilityId && facilityId !== 'ALL') {
+        where.facilityId = user.facilities.includes(facilityId as string)
+          ? (facilityId as string)
+          : 'UNAUTHORIZED_NONE';
+      } else {
+        where.facilityId = { in: user.facilities };
+      }
+    } else if (facilityId && facilityId !== 'ALL') {
+      where.facilityId = facilityId as string;
+    }
+
+    const records = await prisma.improvementRecord.findMany({
+      where,
+      include: {
+        facility: { select: { id: true, name: true, shortName: true } },
+        histories: {
+          orderBy: { createdAt: 'desc' },
+          take: 5,
+        },
+        verifications: {
+          orderBy: { createdAt: 'desc' },
+          take: 3,
+        },
+      },
+      orderBy: [
+        { dueDate: 'asc' },
+        { createdAt: 'desc' },
+      ],
+    });
+
+    const nowMs = startOfToday.getTime();
+    const facMap: Record<string, {
+      facilityId: string;
+      facilityName: string;
+      count: number;
+      criticalCount: number;
+      highCount: number;
+      maxOverdueDays: number;
+    }> = {};
+
+    records.forEach((r) => {
+      const fName = r.facility?.shortName || r.facility?.name || r.facilityId;
+      if (!facMap[r.facilityId]) {
+        facMap[r.facilityId] = {
+          facilityId: r.facilityId,
+          facilityName: fName,
+          count: 0,
+          criticalCount: 0,
+          highCount: 0,
+          maxOverdueDays: 0,
+        };
+      }
+      const entry = facMap[r.facilityId];
+      entry.count++;
+      if (r.riskScore === 'Kritik') entry.criticalCount++;
+      if (r.riskScore === 'Yüksek') entry.highCount++;
+      if (r.dueDate) {
+        const diffDays = Math.max(1, Math.ceil((nowMs - new Date(r.dueDate).getTime()) / (1000 * 60 * 60 * 24)));
+        if (diffDays > entry.maxOverdueDays) entry.maxOverdueDays = diffDays;
+      }
+    });
+
+    const facilitySummary = Object.values(facMap).sort((a, b) => b.count - a.count);
+
+    res.json({
+      success: true,
+      data: records,
+      facilitySummary,
+    });
+  } catch (error: any) {
+    console.error('Error fetching overdue improvement records:', error);
     res.status(500).json({ success: false, message: error.message });
   }
 });
@@ -3108,6 +3355,351 @@ router.get('/periodic-reports/history', async (req: AuthRequest, res: Response) 
   } catch (error: any) {
     console.error('Error fetching periodic report history:', error);
     res.status(500).json({ success: false, message: error.message });
+  }
+});
+
+// 13.1.5 PK PDF RAPORUNU OTOMATİK OKU (Teknik Denetim FR.187 vb.)
+router.post('/periodic-reports/parse-pdf', uploadMemory.single('file'), async (req: AuthRequest, res: Response) => {
+  try {
+    let buffer: Buffer | null = req.file?.buffer || null;
+    const documentUrl = req.body?.documentUrl ? String(req.body.documentUrl) : '';
+
+    if (!buffer && documentUrl) {
+      const cleanRel = documentUrl.replace(/^\/+/, '').replace(/\\/g, '/');
+      const fullPath = path.join(process.cwd(), cleanRel);
+      if (fs.existsSync(fullPath)) {
+        buffer = await fs.promises.readFile(fullPath);
+      }
+    }
+
+    if (!buffer) {
+      return res.status(400).json({ success: false, message: 'PDF dosyası bulunamadı.' });
+    }
+    const sheetTitle = String(req.body?.sheetTitle || 'Sulu Söndürme PK & Bakım');
+    const parsed = await parsePeriodicControlPdfBuffer(buffer, sheetTitle);
+    res.json({ success: true, data: parsed });
+  } catch (error: any) {
+    console.error('Error parsing periodic report PDF:', error);
+    res.status(500).json({ success: false, message: error.message || 'PDF okunamadı.' });
+  }
+});
+
+const ALLOWED_BULK_PDF_USERS = new Set([
+  'metin.salik',
+  'murat.bakal',
+  'fatmagamze.nargozonder',
+]);
+
+function isAuthorizedForBulkPdf(username?: string | null): boolean {
+  const norm = String(username || '').trim().toLowerCase().split('@')[0];
+  return ALLOWED_BULK_PDF_USERS.has(norm);
+}
+
+// 13.1.6 TOPLU (ÇOKLU RAPORLU / ÇOKLU DOSYALI) PK PDF AYRIŞTIRMA VE ÖNİZLEME
+router.post('/periodic-reports/bulk-parse-pdf', uploadBulkPdfMemory.array('files', 10), async (req: AuthRequest, res: Response) => {
+  try {
+    const user = getUser(req);
+    if (!isAuthorizedForBulkPdf(user?.username)) {
+      return res.status(403).json({
+        success: false,
+        message: 'Toplu PK PDF yükleme yetkiniz bulunmamaktadır.',
+      });
+    }
+
+    const uploadedFiles = (req.files as Express.Multer.File[]) || [];
+    if (uploadedFiles.length === 0) {
+      return res.status(400).json({ success: false, message: 'En az bir PDF dosyası seçilmelidir.' });
+    }
+
+    const tempDir = path.join(process.cwd(), 'uploads', 'improvements', '_bulk_temp');
+    if (!fs.existsSync(tempDir)) {
+      fs.mkdirSync(tempDir, { recursive: true });
+    }
+
+    let globalFacilityText = '';
+    let totalPages = 0;
+    const allReports: any[] = [];
+    const fileSummaries: Array<{ bulkFileId: string; originalName: string; totalPages: number; reportCount: number }> = [];
+
+    for (let fIdx = 0; fIdx < uploadedFiles.length; fIdx++) {
+      const file = uploadedFiles[fIdx];
+      const bulkFileId = `${Date.now()}-${fIdx}-${Math.round(Math.random() * 1e6)}`;
+      const tempPath = path.join(tempDir, `${bulkFileId}.pdf`);
+      await fs.promises.writeFile(tempPath, file.buffer);
+
+      const parsed = await parseBulkPeriodicPdfBuffer(file.buffer);
+      if (!globalFacilityText && parsed.facilityText) {
+        globalFacilityText = parsed.facilityText;
+      }
+      totalPages += parsed.totalPages || 0;
+
+      const taggedReports = (parsed.reports || []).map((r, rIdx) => ({
+        ...r,
+        id: `${bulkFileId}-${r.id || rIdx}`,
+        bulkFileId,
+        sourceFileName: file.originalname,
+      }));
+      allReports.push(...taggedReports);
+      fileSummaries.push({
+        bulkFileId,
+        originalName: file.originalname,
+        totalPages: parsed.totalPages,
+        reportCount: taggedReports.length,
+      });
+    }
+
+    res.json({
+      success: true,
+      data: {
+        facilityText: globalFacilityText,
+        totalPages,
+        files: fileSummaries,
+        reports: allReports,
+      },
+    });
+  } catch (error: any) {
+    console.error('Error bulk parsing periodic report PDF:', error);
+    res.status(500).json({ success: false, message: error.message || 'Toplu PDF okunamadı.' });
+  }
+});
+
+// 13.1.7 TOPLU PK PDF ONAYLA, BÖL VE SİSTEME AKTAR
+router.post('/periodic-reports/bulk-import', async (req: AuthRequest, res: Response) => {
+  const user = getUser(req);
+  if (!isAuthorizedForBulkPdf(user?.username)) {
+    return res.status(403).json({
+      success: false,
+      message: 'Toplu PK PDF aktarma yetkiniz bulunmamaktadır.',
+    });
+  }
+
+  const { facilityId, bulkFileId, items } = req.body as {
+    facilityId?: string;
+    bulkFileId?: string;
+    items?: Array<{
+      bulkFileId?: string;
+      reportNo?: string;
+      reportTitle: string;
+      equipmentName?: string;
+      moduleGroup: 'ELEKTRIK' | 'MEKANIK' | 'YANGIN';
+      sheetType: string;
+      firmName?: string;
+      inspectorName?: string;
+      inspectionDate?: string;
+      nextInspectionDate?: string;
+      reportDate?: string;
+      result: 'Uygun' | 'Uygun Değil';
+      pageIndices: number[];
+      deficiencies?: Array<{
+        finding: string;
+        riskScore?: string;
+        actionPlan?: string;
+        standardNoteCode?: string;
+        assignedTo?: string;
+      }>;
+    }>;
+  };
+
+  if (!facilityId) {
+    return res.status(400).json({ success: false, message: 'Hastane / Tesis seçimi zorunludur.' });
+  }
+  if (!Array.isArray(items) || items.length === 0) {
+    return res.status(400).json({ success: false, message: 'Aktarılacak rapor bulunamadı.' });
+  }
+
+  const tempDir = path.join(process.cwd(), 'uploads', 'improvements', '_bulk_temp');
+  const usedTempPaths = new Set<string>();
+
+  try {
+    const facility = await prisma.facility.findUnique({
+      where: { id: facilityId },
+      select: { id: true, name: true, shortName: true },
+    });
+    if (!facility) {
+      return res.status(404).json({ success: false, message: 'Seçilen tesis bulunamadı.' });
+    }
+
+    const facilityFolder = sanitizeFolderName(facility.shortName || facility.name || 'general');
+    const destDir = path.join(process.cwd(), 'uploads', 'improvements', facilityFolder);
+    const pdfDocCache = new Map<string, PDFDocument>();
+
+    const getPdfDoc = async (rawId?: string): Promise<PDFDocument> => {
+      const safeId = String(rawId || bulkFileId || '').replace(/[^a-zA-Z0-9_-]/g, '');
+      if (!safeId) {
+        throw new Error('Geçici PDF kimliği eksik.');
+      }
+      if (pdfDocCache.has(safeId)) {
+        return pdfDocCache.get(safeId)!;
+      }
+      const tPath = path.join(tempDir, `${safeId}.pdf`);
+      if (!fs.existsSync(tPath)) {
+        throw new Error('Geçici PDF dosyası bulunamadı veya süresi doldu. Lütfen PDF dosyalarını yeniden yükleyin.');
+      }
+      usedTempPaths.add(tPath);
+      const bytes = await fs.promises.readFile(tPath);
+      const doc = await PDFDocument.load(bytes);
+      pdfDocCache.set(safeId, doc);
+      return doc;
+    };
+
+    const ELECTRICAL_SHEET_KEYS = new Set([
+      'ELEKTRIK_PK', 'TOPRAKLAMA_PK', 'PARATONER_PK', 'JENERATOR_PK',
+      'ELEKTRIK_PANO_KONTROLLERI', 'TRAFO', 'UPS',
+    ]);
+    const FIRE_SHEET_KEYS = new Set([
+      'SULU_SONDURME_PK_BAKIM', 'GAZLI_SONDURME_PK_BAKIM',
+      'BASINCLANDIRMA_PK_BAKIM', 'YANGIN_ALGILAMA_PK_BAKIM',
+    ]);
+
+    let createdReports = 0;
+    let updatedReports = 0;
+    let createdFindings = 0;
+
+    for (let idx = 0; idx < items.length; idx++) {
+      const item = items[idx];
+      const modGroup = item.moduleGroup || (
+        ELECTRICAL_SHEET_KEYS.has(item.sheetType)
+          ? 'ELEKTRIK'
+          : FIRE_SHEET_KEYS.has(item.sheetType)
+          ? 'YANGIN'
+          : 'MEKANIK'
+      );
+
+      const srcPdfDoc = await getPdfDoc(item.bulkFileId);
+
+      // İlgili raporun sayfalarını ayrı PDF olarak böl ve kaydet
+      const safeRepSlug = sanitizeFolderName(item.reportNo || item.reportTitle || `rapor_${idx + 1}`);
+      const splitFileName = `pk-split-${safeRepSlug}-${Date.now()}-${idx}.pdf`;
+      const { size } = await splitPdfPagesToFile(srcPdfDoc, item.pageIndices || [], destDir, splitFileName);
+      const docObj = {
+        url: `/uploads/improvements/${facilityFolder}/${splitFileName}`,
+        name: `${item.reportTitle}${item.reportNo ? ` (${item.reportNo})` : ''}.pdf`,
+        type: 'application/pdf',
+        size,
+        uploadedAt: new Date().toISOString(),
+      };
+
+      const sDate = item.inspectionDate ? new Date(item.inspectionDate) : (item.reportDate ? new Date(item.reportDate) : new Date());
+      let nextDate = item.nextInspectionDate ? new Date(item.nextInspectionDate) : null;
+      if (!nextDate) {
+        nextDate = new Date(sDate);
+        nextDate.setFullYear(nextDate.getFullYear() + 1);
+      }
+      const rDate = item.reportDate ? new Date(item.reportDate) : sDate;
+      const notesStr = item.equipmentName ? `[Ekipman: ${item.equipmentName}]` : null;
+
+      // Aynı tesis + sekme + rapor no varsa güncelle, yoksa yeni oluştur
+      const existingReport = item.reportNo
+        ? await prisma.improvementPeriodicReport.findFirst({
+            where: {
+              facilityId,
+              sheetType: item.sheetType,
+              reportNo: item.reportNo,
+            },
+          })
+        : null;
+
+      let savedReportId: string;
+      if (existingReport) {
+        const updated = await prisma.improvementPeriodicReport.update({
+          where: { id: existingReport.id },
+          data: {
+            moduleGroup: modGroup,
+            reportDate: rDate,
+            startDate: sDate,
+            inspectionDate: sDate,
+            nextInspectionDate: nextDate,
+            firmName: item.firmName || existingReport.firmName || 'Teknik Denetim',
+            inspectorName: item.inspectorName || existingReport.inspectorName || null,
+            result: item.result || 'Uygun',
+            notes: notesStr || existingReport.notes,
+            documents: [docObj],
+          },
+        });
+        savedReportId = updated.id;
+        updatedReports++;
+      } else {
+        const created = await prisma.improvementPeriodicReport.create({
+          data: {
+            facilityId,
+            moduleGroup: modGroup,
+            sheetType: item.sheetType,
+            reportNo: item.reportNo || null,
+            reportDate: rDate,
+            actionType: 'Periyodik Kontrol',
+            startDate: sDate,
+            inspectionDate: sDate,
+            nextInspectionDate: nextDate,
+            firmName: item.firmName || 'Teknik Denetim',
+            inspectorName: item.inspectorName || null,
+            result: item.result || 'Uygun',
+            notes: notesStr,
+            documents: [docObj],
+            createdBy: user.id,
+          },
+        });
+        savedReportId = created.id;
+        createdReports++;
+      }
+
+      // Seçili uygunsuzlukları bulgu olarak kaydet (tekrar oluşmasını önle)
+      const defs = Array.isArray(item.deficiencies) ? item.deficiencies : [];
+      if (defs.length > 0) {
+        const existingFindings = await prisma.improvementRecord.findMany({
+          where: { periodicReportId: savedReportId },
+          select: { finding: true },
+        });
+        const existingSet = new Set(existingFindings.map((f) => String(f.finding || '').trim().toLowerCase()));
+
+        for (const def of defs) {
+          const findingText = String(def.finding || '').trim();
+          if (!findingText || existingSet.has(findingText.toLowerCase())) continue;
+          await prisma.improvementRecord.create({
+            data: {
+              facilityId,
+              moduleGroup: modGroup,
+              sheetType: item.sheetType,
+              periodicReportId: savedReportId,
+              equipmentName: item.equipmentName || item.reportTitle || null,
+              finding: findingText,
+              actionPlan: def.actionPlan ? String(def.actionPlan).trim() : null,
+              standardNoteCode: def.standardNoteCode ? String(def.standardNoteCode).trim() : null,
+              assignedTo: def.assignedTo ? String(def.assignedTo).trim() : 'Teknik Hizmetler Müdürlüğü',
+              riskScore: def.riskScore || 'Yüksek',
+              status: 'Başlamadı',
+              recordDate: sDate,
+              documents: [docObj],
+              createdBy: user.id,
+            },
+          });
+          existingSet.add(findingText.toLowerCase());
+          createdFindings++;
+        }
+      }
+    }
+
+    res.json({
+      success: true,
+      data: {
+        createdReports,
+        updatedReports,
+        createdFindings,
+      },
+      message: `${createdReports} yeni PK raporu, ${updatedReports} güncelleme ve ${createdFindings} uygunsuzluk bulgusu sisteme aktarıldı.`,
+    });
+  } catch (error: any) {
+    console.error('Error importing bulk periodic reports:', error);
+    res.status(500).json({ success: false, message: error.message || 'Toplu içe aktarma sırasında hata oluştu.' });
+  } finally {
+    for (const tPath of usedTempPaths) {
+      try {
+        if (fs.existsSync(tPath)) {
+          await fs.promises.unlink(tPath);
+        }
+      } catch {
+        // ignore cleanup errors
+      }
+    }
   }
 });
 

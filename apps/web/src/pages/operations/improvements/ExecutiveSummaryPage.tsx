@@ -34,6 +34,10 @@ import { cn } from '@/lib/utils';
 import { useAuth } from '@/context/AuthContext';
 import { ImprovementTable } from './ImprovementTable';
 import { AuditProgressTrendChart } from './AuditProgressTrendChart';
+import {
+  PeriodicControlExecutiveSection,
+  type PeriodicControlExecutiveItem,
+} from './PeriodicControlExecutiveSection';
 import type { ImprovementRecord } from './types';
 
 const API = import.meta.env.VITE_API_URL || '';
@@ -85,6 +89,9 @@ interface DashboardStats {
     };
   };
   hospitals: HospitalStat[];
+  periodicControlSummary?: {
+    items: PeriodicControlExecutiveItem[];
+  };
 }
 
 // 4 Ana Takip Grubu ve Alt Sekmeleri
@@ -977,6 +984,15 @@ export const ExecutiveSummaryPage: React.FC = () => {
           </Button>
         </div>
       </div>
+
+      {/* ─────────────────────────────────────────────────────────────────── */}
+      {/* 2. PERİYODİK KONTROLLER (PK) — TESİS, MODÜL VE KATEGORİ ÖZETİ       */}
+      {/* ─────────────────────────────────────────────────────────────────── */}
+      <PeriodicControlExecutiveSection
+        items={stats?.periodicControlSummary?.items || []}
+        selectedFacilityIds={selectedFacilityIds}
+        onSelectSheetAndFacility={handleSelectSheetFilter}
+      />
 
       {/* ─────────────────────────────────────────────────────────────────── */}
       {/* 2.5 DENETİM İLERLEME & KAPSAM DEĞİŞİMİ TREND GRAFİĞİ (KATLANABİLİR) */}

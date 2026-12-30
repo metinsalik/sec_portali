@@ -10,6 +10,8 @@ import {
   Trash2,
   Loader2,
   Wrench,
+  FileSearch,
+  Sparkles,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import toast from 'react-hot-toast';
@@ -96,8 +98,18 @@ export const PeriodicReportModal: React.FC<PeriodicReportModalProps> = ({
     Array.isArray(reportToEdit?.documents) ? reportToEdit.documents : []
   );
   const [uploadingDoc, setUploadingDoc] = useState(false);
+  const [parsingPdf, setParsingPdf] = useState(false);
+  const [pdfParseStatus, setPdfParseStatus] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  const [parsedDeficiencies, setParsedDeficiencies] = useState<Array<{
+    itemNo: number;
+    rawText: string;
+    finding: string;
+    riskScore: string;
+    selected: boolean;
+  }>>([]);
   const [loading, setLoading] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const autoPdfInputRef = useRef<HTMLInputElement>(null);
 
   // 1 Yıl Kuralı: Kullanıcı Gerçekleşme Tarihi girdiğinde Sonraki Kontrol Tarihi otomatik +1 yıl olur
   useEffect(() => {
@@ -115,10 +127,133 @@ export const PeriodicReportModal: React.FC<PeriodicReportModalProps> = ({
     }
   }, [formData.inspectionDate, isEditing]);
 
+  const applyParsedPdfData = (p: any) => {
+    setFormData((prev) => ({
+      ...prev,
+      inspectionDate: p.inspectionDate || prev.inspectionDate,
+      nextInspectionDate: p.nextInspectionDate || prev.nextInspectionDate,
+      reportNo: p.reportNo || prev.reportNo,
+      reportDate: p.reportDate || prev.reportDate,
+      startDate: p.startDate || prev.startDate,
+      endDate: p.endDate || prev.endDate,
+      firmName: p.firmName || prev.firmName,
+      inspectorName: p.inspectorName || prev.inspectorName,
+      result: p.result || prev.result,
+    }));
+
+    if (Array.isArray(p.deficiencies) && p.deficiencies.length > 0) {
+      setParsedDeficiencies(
+        p.deficiencies.map((item: any) => ({
+          itemNo: item.itemNo,
+          rawText: item.rawText,
+          finding: item.finding,
+          riskScore: item.riskScore || 'Yüksek',
+          selected: true,
+        }))
+      );
+      const msg = `PDF okundu: Sonuç "${p.result}", ${p.deficiencies.length} adet uygunsuzluk bulgu olarak hazırlandı.`;
+      setPdfParseStatus({ type: 'success', message: msg });
+      toast.success(msg);
+    } else {
+      setParsedDeficiencies([]);
+      const msg = `PDF okundu: Rapor bilgileri ve "${p.result}" sonucu dolduruldu.`;
+      setPdfParseStatus({ type: 'success', message: msg });
+      toast.success(msg);
+    }
+  };
+
+  const parsePdfFromUrlAndAutofill = async (documentUrl: string) => {
+    setParsingPdf(true);
+    setPdfParseStatus(null);
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`${API}/api/operations/improvements/periodic-reports/parse-pdf`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: token ? `Bearer ${token}` : '',
+        },
+        body: JSON.stringify({ documentUrl, sheetTitle }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok || !d.success || !d.data) {
+        throw new Error(d.message || `Sunucu hatası (${res.status})`);
+      }
+      applyParsedPdfData(d.data);
+    } catch (err: any) {
+      const errMsg = 'PDF ayrıştırma hatası: ' + (err?.message || 'Hata');
+      setPdfParseStatus({ type: 'error', message: errMsg });
+      toast.error(errMsg);
+    } finally {
+      setParsingPdf(false);
+    }
+  };
+
+  const parsePdfFileAndAutofill = async (pdfFile: File) => {
+    setParsingPdf(true);
+    setPdfParseStatus(null);
+    try {
+      const token = localStorage.getItem('token');
+      const fd = new FormData();
+      fd.append('file', pdfFile);
+      fd.append('sheetTitle', sheetTitle);
+
+      const res = await fetch(`${API}/api/operations/improvements/periodic-reports/parse-pdf`, {
+        method: 'POST',
+        headers: {
+          Authorization: token ? `Bearer ${token}` : '',
+        },
+        body: fd,
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok || !d.success || !d.data) {
+        throw new Error(d.message || `Sunucu hatası (${res.status})`);
+      }
+
+      applyParsedPdfData(d.data);
+    } catch (err: any) {
+      const errMsg = 'PDF ayrıştırma hatası: ' + (err?.message || 'Hata');
+      setPdfParseStatus({ type: 'error', message: errMsg });
+      toast.error(errMsg);
+    } finally {
+      setParsingPdf(false);
+    }
+  };
+
+  const handleAutoReadPdfUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const pdfFile = e.target.files?.[0];
+    e.target.value = '';
+    if (!pdfFile) return;
+
+    await parsePdfFileAndAutofill(pdfFile);
+
+    const selectedFac = facilities.find((f) => f.id === formData.facilityId);
+    setUploadingDoc(true);
+    try {
+      const uploaded = await uploadImprovementFiles(
+        [pdfFile],
+        formData.facilityId || 'periodic-reports',
+        selectedFac?.shortName || selectedFac?.name || 'periodic-reports'
+      );
+      if (uploaded.length > 0) {
+        setDocuments((prev) => [...prev, ...uploaded]);
+      }
+    } catch (err: any) {
+      toast.error('PDF dosyası eklenemedi: ' + (err?.message || 'Hata'));
+    } finally {
+      setUploadingDoc(false);
+    }
+  };
+
   const handleReportFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const pickedFiles = e.target.files ? Array.from(e.target.files) : [];
     e.target.value = '';
     if (pickedFiles.length === 0) return;
+
+    const firstPdf = pickedFiles.find((f) => f.name.toLowerCase().endsWith('.pdf'));
+    if (firstPdf && !isEditing && !formData.reportNo) {
+      await parsePdfFileAndAutofill(firstPdf);
+    }
 
     const selectedFac = facilities.find((f) => f.id === formData.facilityId);
     setUploadingDoc(true);
@@ -183,11 +318,48 @@ export const PeriodicReportModal: React.FC<PeriodicReportModalProps> = ({
       }
 
       const savedReport: ImprovementPeriodicReport = d.data;
-      toast.success(isEditing ? 'Periyodik kontrol güncellendi.' : 'Periyodik kontrol raporu kaydedildi.');
+
+      // PDF'ten okunan ve seçili olan uygunsuzlukları otomatik bulgu olarak oluştur
+      const selectedFindings = parsedDeficiencies.filter((item) => item.selected && item.finding.trim());
+      let createdFindingsCount = 0;
+      if (selectedFindings.length > 0) {
+        for (const item of selectedFindings) {
+          const recRes = await fetch(`${API}/api/operations/improvements/records`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: token ? `Bearer ${token}` : '',
+            },
+            body: JSON.stringify({
+              facilityId: savedReport.facilityId,
+              sheetType,
+              finding: item.finding.trim(),
+              riskScore: item.riskScore || 'Yüksek',
+              status: 'Başlamadı',
+              category: sheetTitle,
+              equipmentName: equipmentName.trim() || undefined,
+              recordDate: savedReport.inspectionDate || formData.inspectionDate,
+              periodicReportId: savedReport.id,
+              sourceReportNo: savedReport.reportNo || formData.reportNo || undefined,
+              documents,
+            }),
+          });
+          if (recRes.ok) {
+            createdFindingsCount++;
+          }
+        }
+      }
+
+      if (createdFindingsCount > 0) {
+        toast.success(`PK raporu ve ${createdFindingsCount} adet bulgu kaydedildi.`);
+      } else {
+        toast.success(isEditing ? 'Periyodik kontrol güncellendi.' : 'Periyodik kontrol raporu kaydedildi.');
+      }
+
       onSuccess(savedReport);
       onClose();
 
-      if (savedReport.result === 'Uygun Değil' && onRequestAddFinding) {
+      if (createdFindingsCount === 0 && savedReport.result === 'Uygun Değil' && onRequestAddFinding) {
         onRequestAddFinding(savedReport.facilityId, savedReport.id, equipmentName.trim() || undefined);
       }
     } catch (err: any) {
@@ -224,6 +396,60 @@ export const PeriodicReportModal: React.FC<PeriodicReportModalProps> = ({
         </div>
 
         <form onSubmit={handleSubmit} className="p-6 space-y-4 max-h-[78vh] overflow-y-auto text-sm">
+          {/* PDF'ten Otomatik Doldur (Teknik Denetim vb.) */}
+          {!isEditing && (
+            <div className="p-3.5 rounded-xl border border-primary/30 bg-primary/5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-0.5">
+                <div className="text-xs font-bold text-foreground flex items-center gap-1.5">
+                  <Sparkles className="w-3.5 h-3.5 text-primary" />
+                  PDF Raporundan Otomatik Doldur
+                </div>
+                <p className="text-[11px] text-muted-foreground">
+                  Teknik Denetim PDF raporunu seçin; tarihler, rapor no, Uygun/Uygun Değil sonucu ve 6.1 uygunsuzluk maddeleri otomatik gelsin.
+                </p>
+              </div>
+              <Button
+                type="button"
+                variant="default"
+                size="sm"
+                onClick={() => autoPdfInputRef.current?.click()}
+                disabled={parsingPdf || uploadingDoc}
+                className="h-8 text-xs font-bold shrink-0 gap-1.5"
+              >
+                {parsingPdf ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <FileSearch className="w-3.5 h-3.5" />
+                )}
+                {parsingPdf ? 'PDF Okunuyor...' : 'PDF Seç ve Oku'}
+              </Button>
+              <input
+                ref={autoPdfInputRef}
+                type="file"
+                accept=".pdf"
+                className="hidden"
+                onChange={handleAutoReadPdfUpload}
+              />
+            </div>
+          )}
+
+          {pdfParseStatus && (
+            <div
+              className={`p-3 rounded-xl border text-xs flex items-center gap-2 ${
+                pdfParseStatus.type === 'success'
+                  ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200'
+                  : 'border-red-500/40 bg-red-500/10 text-red-800 dark:text-red-200'
+              }`}
+            >
+              {pdfParseStatus.type === 'success' ? (
+                <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
+              ) : (
+                <AlertTriangle className="w-4 h-4 shrink-0 text-red-600" />
+              )}
+              <span>{pdfParseStatus.message}</span>
+            </div>
+          )}
+
           {/* 1. Satır: Hastane, İşlem Türü, Gerçekleşme Tarihi */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
@@ -379,12 +605,79 @@ export const PeriodicReportModal: React.FC<PeriodicReportModalProps> = ({
             </div>
           </div>
 
-          {formData.result === 'Uygun Değil' && (
+          {formData.result === 'Uygun Değil' && parsedDeficiencies.length === 0 && (
             <div className="p-3 rounded-xl border border-amber-500/40 bg-amber-500/10 text-amber-900 dark:text-amber-200 text-xs flex items-start gap-2">
               <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
               <span>
                 Sonuç <strong>Uygun Değil</strong> olarak işaretlendi. Kaydettikten sonra uygun olmayan maddeleri bulgu olarak girmeniz için uyarı açılacaktır.
               </span>
+            </div>
+          )}
+
+          {/* PDF'ten Okunan Uygunsuzluklar (Bulgu Önizleme) */}
+          {parsedDeficiencies.length > 0 && (
+            <div className="p-3.5 rounded-xl border border-red-500/30 bg-red-500/5 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-xs font-bold text-red-700 dark:text-red-400 flex items-center gap-1.5">
+                  <AlertTriangle className="w-4 h-4 shrink-0" />
+                  PDF’ten Okunan Uygunsuzluklar ({parsedDeficiencies.filter((d) => d.selected).length}/{parsedDeficiencies.length} seçili)
+                </div>
+                <span className="text-[11px] text-muted-foreground">
+                  Kaydettiğinizde seçili maddeler otomatik bulgu olarak eklenir
+                </span>
+              </div>
+              <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+                {parsedDeficiencies.map((item, idx) => (
+                  <div
+                    key={`${item.itemNo}-${idx}`}
+                    className={`p-2.5 rounded-lg border bg-background space-y-2 transition-opacity ${
+                      item.selected ? '' : 'opacity-50'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="flex items-center gap-2 text-xs font-semibold cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={item.selected}
+                          onChange={(e) =>
+                            setParsedDeficiencies((prev) =>
+                              prev.map((row, i) => (i === idx ? { ...row, selected: e.target.checked } : row))
+                            )
+                          }
+                          className="rounded border-border"
+                        />
+                        <span>Madde {item.itemNo}</span>
+                      </label>
+
+                      <select
+                        value={item.riskScore}
+                        onChange={(e) =>
+                          setParsedDeficiencies((prev) =>
+                            prev.map((row, i) => (i === idx ? { ...row, riskScore: e.target.value } : row))
+                          )
+                        }
+                        className="h-7 px-2 rounded-md border bg-background text-[11px] font-semibold outline-none cursor-pointer"
+                      >
+                        <option value="Kritik">Kritik</option>
+                        <option value="Yüksek">Yüksek</option>
+                        <option value="Önemli">Önemli</option>
+                        <option value="Olası">Olası</option>
+                        <option value="Önemsiz">Önemsiz</option>
+                      </select>
+                    </div>
+                    <textarea
+                      rows={2}
+                      value={item.finding}
+                      onChange={(e) =>
+                        setParsedDeficiencies((prev) =>
+                          prev.map((row, i) => (i === idx ? { ...row, finding: e.target.value } : row))
+                        )
+                      }
+                      className="w-full p-2 rounded-md border bg-muted/20 text-xs text-foreground outline-none resize-none"
+                    />
+                  </div>
+                ))}
+              </div>
             </div>
           )}
 
@@ -429,7 +722,7 @@ export const PeriodicReportModal: React.FC<PeriodicReportModalProps> = ({
                 {documents.map((doc, idx) => (
                   <div
                     key={`${doc.url}-${idx}`}
-                    className="flex items-center justify-between px-2.5 py-1.5 rounded-lg border bg-background text-xs"
+                    className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border bg-background text-xs"
                   >
                     <a
                       href={doc.url}
@@ -440,14 +733,30 @@ export const PeriodicReportModal: React.FC<PeriodicReportModalProps> = ({
                       <FileText className="w-3.5 h-3.5 shrink-0" />
                       <span className="truncate font-medium">{doc.name}</span>
                     </a>
-                    <button
-                      type="button"
-                      onClick={() => setDocuments((prev) => prev.filter((_, i) => i !== idx))}
-                      className="text-muted-foreground hover:text-destructive p-1"
-                      title="Kaldır"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                    <div className="flex items-center gap-1 shrink-0">
+                      {(doc.name?.toLowerCase().endsWith('.pdf') || doc.type?.includes('pdf')) && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={parsingPdf}
+                          onClick={() => parsePdfFromUrlAndAutofill(doc.url)}
+                          className="h-6 px-2 text-[11px] gap-1 text-primary border-primary/40 hover:bg-primary/10"
+                          title="Bu PDF raporundan tarih, sonuç ve uygunsuzlukları oku"
+                        >
+                          <FileSearch className="w-3 h-3" />
+                          {parsingPdf ? 'Okunuyor...' : "PDF'ten Oku"}
+                        </Button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setDocuments((prev) => prev.filter((_, i) => i !== idx))}
+                        className="text-muted-foreground hover:text-destructive p-1"
+                        title="Kaldır"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   </div>
                 ))}
               </div>

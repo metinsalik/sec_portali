@@ -23,7 +23,7 @@ echo.
 echo [3/4] Commit olusturuluyor...
 git --no-pager diff --cached --quiet
 if errorlevel 1 (
-    git commit -m "feat: mavi etiketli asansor PDF raporlarindan uygunsuzluk okuma ve kategori sistemi"
+    git commit -m "feat: toplu PK PDF aktarma (Elektrik/Mekanik/Yangin), yonetici ozeti PK grafikleri ve termini gecmis isler takibi"
     if errorlevel 1 (
         echo HATA: Commit olusturulamadi.
         pause

@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { 
   ShieldCheck, ChevronDown, ChevronUp, Plus, History, AlertTriangle, 
-  CheckCircle2, Clock, Calendar, RefreshCw, FileText, Edit2
+  CheckCircle2, Clock, Calendar, RefreshCw, FileText, Edit2, FileStack
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -22,6 +22,14 @@ import {
 } from './types';
 import { PeriodicReportModal } from './PeriodicReportModal';
 import { PeriodicReportHistoryModal } from './PeriodicReportHistoryModal';
+import { BulkPeriodicPdfModal } from './BulkPeriodicPdfModal';
+import { useAuth } from '@/context/AuthContext';
+
+const ALLOWED_BULK_PDF_USERS = new Set([
+  'metin.salik',
+  'murat.bakal',
+  'fatmagamze.nargozonder',
+]);
 
 const API = import.meta.env.VITE_API_URL || '';
 
@@ -51,6 +59,11 @@ export const PeriodicControlPanel: React.FC<PeriodicControlPanelProps> = ({
 
   // Modallar
   const [showAddReportModal, setShowAddReportModal] = useState(false);
+  const [showBulkImportModal, setShowBulkImportModal] = useState(false);
+  const { user } = useAuth();
+  const canBulkImportPdf = ALLOWED_BULK_PDF_USERS.has(
+    String(user?.username || '').trim().toLowerCase().split('@')[0]
+  );
   const [addModalFacilityId, setAddModalFacilityId] = useState<string | undefined>(undefined);
   const [reportToEdit, setReportToEdit] = useState<ImprovementPeriodicReport | null>(null);
   const [historyFacility, setHistoryFacility] = useState<{ id: string; name: string } | null>(null);
@@ -223,6 +236,23 @@ export const PeriodicControlPanel: React.FC<PeriodicControlPanelProps> = ({
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
           </Button>
 
+          {/* Toplu PK PDF İçe Aktar (Elektrik, Mekanik & Yangın — Yetkili 3 Kullanıcı) */}
+          {canBulkImportPdf && [
+            'ELEKTRIK_PK', 'TOPRAKLAMA_PK', 'PARATONER_PK', 'JENERATOR_PK', 'ELEKTRIK_PANO_KONTROLLERI', 'TRAFO', 'UPS',
+            'KAZANLAR', 'CHILLERLER', 'KLIMA_SANTRALLERI', 'DIGER_MEKANIK_EKIPMANLAR',
+            'SULU_SONDURME_PK_BAKIM', 'GAZLI_SONDURME_PK_BAKIM', 'BASINCLANDIRMA_PK_BAKIM', 'YANGIN_ALGILAMA_PK_BAKIM',
+          ].includes(sheetType) && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setShowBulkImportModal(true)}
+              className="h-8 text-xs font-bold border-primary/40 text-primary hover:bg-primary/5"
+            >
+              <FileStack className="w-3.5 h-3.5 mr-1" />
+              Toplu PDF İçe Aktar
+            </Button>
+          )}
+
           {/* Yeni İşlem / Rapor Ekle Butonu */}
           <Button
             size="sm"
@@ -239,6 +269,34 @@ export const PeriodicControlPanel: React.FC<PeriodicControlPanelProps> = ({
         </div>
 
       </div>
+
+      {/* ─────────────────────────────────────────────────────────────────── */}
+      {/* UYGUN DEĞİL UYARI BANNERI (En Kısa Sürede Giderilip Yenilenmeli)    */}
+      {/* ─────────────────────────────────────────────────────────────────── */}
+      {(() => {
+        const nonCompliantItems = visibleItems.filter((item) => item.report?.result === 'Uygun Değil');
+        if (nonCompliantItems.length === 0) return null;
+        const facNames = Array.from(
+          new Set(nonCompliantItems.map((i) => i.facility.shortName || i.facility.name))
+        );
+        return (
+          <div className="px-5 py-3 bg-red-500/10 border-b border-red-500/30 flex items-start gap-2.5 text-xs text-red-900 dark:text-red-200">
+            <AlertTriangle className="w-4 h-4 text-red-600 dark:text-red-400 shrink-0 mt-0.5" />
+            <div className="leading-relaxed">
+              <strong className="font-bold">Uygunsuzluk Uyarısı:</strong>{' '}
+              {facNames.length === 1 ? (
+                <>
+                  <strong>{facNames[0]}</strong> için en kısa sürede eksiklikler giderilerek Periyodik Kontrol yenilenmelidir.
+                </>
+              ) : (
+                <>
+                  <strong>{facNames.join(', ')}</strong> ({facNames.length} tesis) için en kısa sürede eksiklikler giderilerek Periyodik Kontrol yenilenmelidir.
+                </>
+              )}
+            </div>
+          </div>
+        );
+      })()}
 
       {/* ─────────────────────────────────────────────────────────────────── */}
       {/* KPI ÖZET ŞERİDİ (Bulguların Başında Her Zaman Görünür)              */}
@@ -421,11 +479,15 @@ export const PeriodicControlPanel: React.FC<PeriodicControlPanelProps> = ({
                             <span className={`tabular-nums font-semibold ${item.isOverdue ? 'text-red-600 dark:text-red-400' : 'text-foreground'}`}>
                               {nextDateStr}
                             </span>
-                            {item.isOverdue && (
+                            {item.isOverdue ? (
                               <span className="text-[10px] text-red-600 font-bold ml-1">
                                 (Süresi Geçti)
                               </span>
-                            )}
+                            ) : isUygun && item.daysRemaining !== null ? (
+                              <span className="text-[10px] text-emerald-700 dark:text-emerald-400 font-bold ml-1 tabular-nums">
+                                ({item.daysRemaining} gün kaldı)
+                              </span>
+                            ) : null}
                           </div>
                         </div>
                       </td>
@@ -624,6 +686,15 @@ export const PeriodicControlPanel: React.FC<PeriodicControlPanelProps> = ({
           onRefresh={fetchSummary}
         />
       )}
+
+      {/* Toplu PK PDF İçe Aktar Modalı */}
+      <BulkPeriodicPdfModal
+        open={showBulkImportModal}
+        onClose={() => setShowBulkImportModal(false)}
+        facilities={facilities}
+        defaultFacilityId={selectedFacilityId}
+        onSuccess={fetchSummary}
+      />
 
     </div>
   );

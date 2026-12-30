@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useOutletContext, useNavigate } from 'react-router-dom';
 import { 
   Building2, Layers, AlertTriangle, TrendingUp, LayoutDashboard,
-  ClipboardList, Zap, Wrench, Flame
+  ClipboardList, Zap, Wrench, Flame, FileStack
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
@@ -11,6 +11,14 @@ import {
   type FacilityOption,
 } from './types';
 import { ExecutiveProgressCockpit } from './ExecutiveProgressCockpit';
+import { BulkPeriodicPdfModal } from './BulkPeriodicPdfModal';
+import { useAuth } from '@/context/AuthContext';
+
+const ALLOWED_BULK_PDF_USERS = new Set([
+  'metin.salik',
+  'murat.bakal',
+  'fatmagamze.nargozonder',
+]);
 
 const API = import.meta.env.VITE_API_URL || '';
 
@@ -83,6 +91,11 @@ export const ReportModuleDashboard: React.FC<ReportModuleDashboardProps> = ({ mo
 
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [loading, setLoading] = useState(true);
+  const [showBulkImportModal, setShowBulkImportModal] = useState(false);
+  const { user } = useAuth();
+  const canBulkImportPdf = ALLOWED_BULK_PDF_USERS.has(
+    String(user?.username || '').trim().toLowerCase().split('@')[0]
+  );
 
   const fetchStats = async () => {
     try {
@@ -209,30 +222,52 @@ export const ReportModuleDashboard: React.FC<ReportModuleDashboardProps> = ({ mo
           </h1>
         </div>
 
-        {/* Sağ: Hastane Seçim Kutusu */}
-        <div className="bg-card border border-border/80 rounded-xl p-2 px-3 shadow-xs flex items-center gap-2.5 self-start sm:self-auto min-w-[210px]">
-          <div className="w-8 h-8 rounded-lg bg-slate-100 dark:bg-slate-800 flex items-center justify-center shrink-0">
-            <Building2 className="w-4 h-4 text-slate-600 dark:text-slate-300" />
-          </div>
-          <div className="flex flex-col min-w-0 flex-1">
-            <span className="text-[10px] uppercase font-bold text-muted-foreground tracking-wider leading-none">
-              HASTANE SEÇİMİ
-            </span>
-            <select
-              value={selectedFacilityId}
-              onChange={(e) => handleFacilityChange(e.target.value)}
-              className="text-xs font-bold text-foreground bg-transparent border-0 outline-none cursor-pointer mt-0.5 truncate pr-1"
+        {/* Sağ: Toplu PK PDF & Hastane Seçim Kutusu */}
+        <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-auto">
+          {canBulkImportPdf && (moduleGroup === 'ELEKTRIK' || moduleGroup === 'MEKANIK' || moduleGroup === 'YANGIN') && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setShowBulkImportModal(true)}
+              className="h-10 rounded-xl px-3.5 text-xs font-bold gap-2 border-primary/40 text-primary hover:bg-primary/5"
             >
-              <option value="ALL">Tümü</option>
-              {facilities.map((fac) => (
-                <option key={fac.id} value={fac.id}>
-                  {fac.shortName || fac.name}
-                </option>
-              ))}
-            </select>
+              <FileStack className="w-4 h-4" />
+              Toplu PK PDF İçe Aktar
+            </Button>
+          )}
+          <div className="bg-card border border-border/80 rounded-xl p-2 px-3 shadow-xs flex items-center gap-2.5 min-w-[210px]">
+            <div className="w-8 h-8 rounded-lg bg-slate-100 dark:bg-slate-800 flex items-center justify-center shrink-0">
+              <Building2 className="w-4 h-4 text-slate-600 dark:text-slate-300" />
+            </div>
+            <div className="flex flex-col min-w-0 flex-1">
+              <span className="text-[10px] uppercase font-bold text-muted-foreground tracking-wider leading-none">
+                HASTANE SEÇİMİ
+              </span>
+              <select
+                value={selectedFacilityId}
+                onChange={(e) => handleFacilityChange(e.target.value)}
+                className="text-xs font-bold text-foreground bg-transparent border-0 outline-none cursor-pointer mt-0.5 truncate pr-1"
+              >
+                <option value="ALL">Tümü</option>
+                {facilities.map((fac) => (
+                  <option key={fac.id} value={fac.id}>
+                    {fac.shortName || fac.name}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
         </div>
       </div>
+
+      <BulkPeriodicPdfModal
+        open={showBulkImportModal}
+        onClose={() => setShowBulkImportModal(false)}
+        facilities={facilities}
+        defaultFacilityId={selectedFacilityId}
+        onSuccess={fetchStats}
+      />
 
       {/* ─────────────────────────────────────────────────────────────────── */}
       {/* YÖNETİCİ İLERLEME VE SAHA OLGUNLUK KOKPİTİ (KPI KARTLARI ÜSTÜNDE)   */}

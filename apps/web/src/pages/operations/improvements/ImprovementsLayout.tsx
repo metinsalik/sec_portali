@@ -4,7 +4,7 @@ import {
   LayoutDashboard, AlertOctagon, ClipboardList, Zap, Wrench, Flame,
   ChevronDown, ChevronRight, Settings, Upload, ArrowLeft,
   Building2, Activity, Menu, X, PanelLeftClose, PanelLeftOpen,
-  User, LogOut, ShieldAlert
+  User, LogOut, ShieldAlert, Clock
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -295,6 +295,32 @@ export const ImprovementsLayout: React.FC = () => {
                 <span className="flex-1 text-left">Yönetici Özeti</span>
                 <Badge variant="outline" className="text-[10px] px-1.5 py-0 border-indigo-300 text-indigo-600 dark:border-indigo-800 dark:text-indigo-400">
                   Özet
+                </Badge>
+              </>
+            )}
+          </button>
+
+          {/* 1.5 Termin Tarihi Geçmiş İşler */}
+          <button
+            onClick={() => {
+              navigate('/operations-management/improvements/overdue');
+              setIsSidebarOpen(false);
+            }}
+            title={isCollapsed ? "Termin Tarihi Geçmiş İşler" : undefined}
+            className={cn(
+              "w-full flex items-center rounded-lg text-sm font-medium transition-colors",
+              isCollapsed ? "justify-center h-10 px-0" : "gap-3 px-3 py-2",
+              currentPath === '/operations-management/improvements/overdue'
+                ? "bg-slate-900 text-white shadow-sm dark:bg-slate-50 dark:text-slate-900"
+                : "text-muted-foreground hover:bg-muted hover:text-foreground"
+            )}
+          >
+            <Clock className="w-4 h-4 shrink-0 text-amber-500" />
+            {!isCollapsed && (
+              <>
+                <span className="flex-1 text-left truncate">Termini Geçmiş İşler</span>
+                <Badge variant="outline" className="text-[10px] px-1.5 py-0 border-red-300 text-red-600 dark:border-red-800 dark:text-red-400">
+                  Geciken
                 </Badge>
               </>
             )}

@@ -1527,6 +1527,26 @@ export const ImprovementTable: React.FC<Props> = ({
 
                       {/* Tespitler */}
                       <td className="p-2 text-foreground">
+                        {(() => {
+                          if (!record.dueDate || record.status === 'Tamamlandı' || record.status === 'İptal Edildi') return null;
+                          const due = new Date(record.dueDate);
+                          due.setHours(0, 0, 0, 0);
+                          const today = new Date();
+                          today.setHours(0, 0, 0, 0);
+                          const overdueDays = Math.floor((today.getTime() - due.getTime()) / (1000 * 60 * 60 * 24));
+                          if (overdueDays <= 0) return null;
+                          return (
+                            <div className="mb-1 flex items-center gap-1.5 flex-wrap">
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-red-600/15 text-red-700 dark:text-red-300 border border-red-500/30 text-[10px] font-bold tabular-nums">
+                                <AlertTriangle className="w-3 h-3 shrink-0" />
+                                {overdueDays} gün gecikti
+                              </span>
+                              <span className="text-[10px] text-muted-foreground tabular-nums">
+                                (Termin: {due.toLocaleDateString('tr-TR')})
+                              </span>
+                            </div>
+                          );
+                        })()}
                         <div
                           onClick={() => handleNavigateToDetail(record)}
                           className="line-clamp-3 leading-[16px] max-h-[50px] overflow-hidden whitespace-pre-wrap cursor-pointer hover:text-primary transition-colors font-medium text-xs"

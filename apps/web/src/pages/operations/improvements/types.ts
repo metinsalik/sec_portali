@@ -439,6 +439,16 @@ export interface DashboardStats {
     };
   }>;
   categories: Record<string, number>;
+  nonCompliantPeriodicReports?: Array<{
+    id: string;
+    facilityId: string;
+    facilityName: string;
+    moduleGroup: string;
+    sheetType: string;
+    reportNo?: string | null;
+    inspectionDate?: string | null;
+    result: string;
+  }>;
 }
 
 export interface SheetDefinition {
